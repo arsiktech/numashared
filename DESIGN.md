@@ -67,8 +67,8 @@ separately labeled; explain that money changes hands outside Numa. Below the
 butter panel: physical orb and fully tappable “Add an expense” row, then quiet
 recent activity. Native navigation remains familiar and adaptive.
 
-Use approximately 25pt working insets and at least 44pt targets. Colored group
-containers are earned by identity; ordinary content uses spacing and thin rules.
+Colored group containers are earned by identity; ordinary content uses spacing
+and thin rules.
 Multi-group balances, settled/empty states, hidden amounts and offline recovery
 must remain truthful. Undo uses a reserved safe-area lane above navigation,
 never an overlay obscuring the orb, repayment or another primary action.
@@ -96,10 +96,10 @@ Transparency and Low Power retain legibility with lower-cost rendering.
 
 ## Do's and Don'ts
 
-Do preserve integer-money, append-only history, local-first identity, privacy and
-all existing recovery/export/deletion flows. Do test real SwiftUI journeys,
-Dynamic Type, VoiceOver semantics, reduced settings and dark mode. The board's
-synthetic fixtures are independent examples, never real Sheet rows or a ledger.
+Keep local-first identity, privacy and existing recovery, export and deletion
+flows. Verify rendered journeys on the affected client with Dynamic Type,
+VoiceOver, reduced settings and dark mode. Use independent synthetic examples
+in the board. Keep household spreadsheet rows and ledger exports out of it.
 
 Don't add charts, banks, AI bookkeeping, new services, subscriptions or within-
 couple debts. Don't equate design approval, a screenshot, build success, upload,

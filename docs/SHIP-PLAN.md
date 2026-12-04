@@ -1,8 +1,7 @@
 # Numa Shared private-beta work sequence
 
-Updated September 12, 2026. `GOAL_BRIEF.md §2` defines the outcome; detailed
-acceptance lives in the owner's private planning workspace. This table remains
-the dated beta sequence. Tasks are not delivery proof.
+September 12, 2026 beta sequence. The [goal brief](../GOAL_BRIEF.md) defines
+the outcome. The private work items hold detailed acceptance.
 
 | Issue | Smallest complete outcome | Prerequisite |
 | --- | --- | --- |
@@ -15,32 +14,25 @@ the dated beta sequence. Tasks are not delivery proof.
 | ARS-117 | Approved playful orb-led Home and native motion | ARS-112, ARS-116; visual choice |
 | ARS-118 | Reviewed, verified private-beta delivery | ARS-117; delivery authority |
 
-Finish each issue's review and scoped commit before its successor. Compatibility
-can proceed while lifecycle/visual decisions wait; do not implement those pending
-choices or add adjacent features.
-
-Execution follows the owner's risk-based autonomy policy in `GOAL_BRIEF.md §5`,
-superseding both numeric caps and timed issue windows. Keep cumulative evidence,
-reuse valid checks and change strategy after two equivalent failures. The full
-release gate remains mandatory. Visual selection is complete: implement the
-approved interface-v2 world recorded in `DESIGN.md`.
+Finish each issue's review and scoped commit before its successor. Continue
+independent compatibility work while a dependent decision waits. Use the
+approved [design](../DESIGN.md) and the [verification policy](../GOAL_BRIEF.md#5-cost-and-verification).
 
 ## Final candidate and delivery
 
 - [ ] Resolve acceptance and material Standards/Spec findings.
-- [ ] Run one full P5 on a clean immutable candidate descended from `main`, with
-  iOS 26 proof and established higher-runtime coverage.
+- [ ] Follow the [verification map](CI.md) for Expo and run full P5 for the legacy
+  Swift candidate, including its pinned runtimes and clean source checks.
 - [ ] Refresh build floor, configuration names, signing and dependency closure;
   inspect the signed archive/IPA and record source/hashes.
-- [ ] Verify the named production operation and private audience. Existing docs
-  name **Numa Shared Internal**; refresh identity/scope before assignment. Do not
-  expand access by default.
+- [ ] Verify the named production operation and the intended private audience.
+  Confirm the membership of **Numa Shared Internal** before any assignment to it.
 - [ ] Perform only authorized deployment and synthetic production smoke.
 - [ ] Upload the inspected version/build; separately verify processing and access.
 - [ ] Observe tester acceptance/install/cold launch and applicable physical auth,
   multi-user sync, offline, privacy, push/deep-link journeys.
 - [ ] Push scoped source and update one ship report linking evidence and limits.
 
-Use `docs/RELEASE.md` and `docs/REVIEW-GATE.md` for safeguards and operations.
-Public TestFlight, general App Store-draft work and submission are not this beta.
-ARS-20/ARS-27 and older receipts concern earlier work, not this candidate.
+Follow the [release procedure](RELEASE.md) and [review gate](REVIEW-GATE.md).
+The beta excludes public TestFlight, general App Store-draft work and submission.
+ARS-20/ARS-27 and older receipts cover earlier candidates.

@@ -1,131 +1,90 @@
 # Numa Shared private-beta brief
 
-Updated September 12, 2026 from the owner interview. `PRODUCT.md` owns product
-truth; execution guidance stays private; the selected existing private work item owns current
-implementation scope. This supersedes the old public-beta mission, not its
-financial, privacy, accessibility or release safeguards.
-
-Implementation routing, qualified 2026-10-23: the current client is Expo in
-[`app/`](app/README.md). SwiftUI and P5 references below describe the legacy
-beta lane. Use [the verification map](docs/CI.md) for current-client checks;
-the dated brief does not make legacy UI coverage evidence for Expo.
+The September 12, 2026 owner interview set the private-beta scope. [PRODUCT.md](PRODUCT.md)
+defines the product. The selected private work item defines its implementation
+scope and acceptance. Keep execution guidance and evidence private.
 
 ## 1. Outcome and plan
 
-A polished, free, English native iPhone beta for **iOS 26 and later**. People enter
-purchases; budget groups of one to six people own balances. Show who owes whom,
-how much and why, and record repayments made elsewhere. Never move money.
-
-The owner explicitly wants **fun, colorful and social**, not a serious, muted
-finance aesthetic. Premium means exceptional native craft and interaction.
-
-Issues ARS-111 through ARS-118 in the owner's private planning workspace hold
-detailed acceptance and dependencies. Preserve useful existing code, not
-obsolete prototype instructions. The October 1 assumption-audit repairs do not
-establish full redesign acceptance or authorize production changes or distribution.
+Deliver the free, English iPhone beta for iOS 26 and later. Preserve useful
+existing features. The October 1 assumption-audit repairs establish neither
+redesign acceptance nor production or distribution authority.
 
 ## 2. Definition of done
 
-For the full beta, a ship report identifies source and evidence for:
+The ship report links source, verification and evidence for each stage:
 
-1. The agreed group setup, equal/exact/paid-for-another expenses, group balances,
-   explainable history and external repayment journey.
-2. The owner-selected orb-led world implemented natively, with equivalent tap
-   paths, accessible layouts and purposeful, interruptible motion.
-3. Preserved local-first entry, SIWA/invites, offline recovery, corrections,
-   export, erasure and account isolation.
-4. Risk-appropriate independent review and the required full P5 matrix on a clean
-   immutable candidate descended from `main`, including genuine iOS 26 proof and
-   the established higher-runtime release coverage.
-5. The named authorized Numa Shared deployment and synthetic production smoke,
-   inspected signed artifact, matching uploaded/processed build and private access.
+1. Group setup, equal and exact splits, purchases paid for another group,
+   explainable balances/history and recorded external repayments.
+2. The approved [design](DESIGN.md) and rendered accessibility and motion checks.
+3. Local-first entry, person-specific invites and claims, ownership, Sign in
+   with Apple, offline outbox recovery, correction, export, erasure and account
+   isolation preserved through the affected journeys. Check that authored-text
+   erasure survives replay and export.
+4. Independent review as required by the [review gate](docs/REVIEW-GATE.md).
+   Use the [verification map](docs/CI.md) for Expo. For the legacy Swift lane,
+   run the full P5 matrix on a clean immutable candidate descended from `main`,
+   including genuine iOS 26 proof and the established higher-runtime coverage.
+5. The named authorized deployment and synthetic production smoke, inspected
+   signed artifact, matching upload and processing, and verified private access.
 6. Intended-tester acceptance, installation and cold launch of that exact build
-   on a physical iPhone, with applicable auth/sync/offline/privacy smoke.
-7. Scoped commits pushed and one concise report linking proof and limitations.
+   on a physical iPhone, with applicable auth, sync, offline and privacy smoke.
+7. Scoped source commits pushed and a concise private report of proof and limits.
 
-Each issue is complete against its own acceptance. Source, local verification,
-deployment, artifact, upload, Apple processing, access and installation are
-separate milestones. Historical receipts prove no later candidate. Public
-TestFlight, general App Store-draft work and submission are not this beta;
-public release and final App Store submission remain human actions.
+Judge each issue against its own acceptance. Historical receipts do not verify
+later candidates. This beta excludes public TestFlight and general App Store
+draft work. Public release and final App Store submission remain human actions.
 
 ## 3. Preserved scope and exclusions
 
-Reuse Swift 6 / SwiftUI, Foundation-only Core, GRDB/SQLite and dedicated Convex.
-Accounts remain people; accounting units remain debt counterparties. Preserve
-integer-money/replay invariants and existing data without bulk identity replacement.
+Protect existing data during implementation, including active singleton ledgers.
+Avoid bulk identity replacement. Preserve opening balances, repeat/edit/void/restore,
+repayment correction, activity/detail, English push copy, minimum-version
+protection, and support/settings.
 
-Keep existing SIWA, person-specific invites/claims and ownership, offline outbox,
-opening balances, expense repeat/edit/void/restore, repayment correction,
-activity/detail, privacy, CSV, account deletion, amount-free English pushes,
-minimum-version protection and support/settings. A redesign does not silently
-remove these safeguards or require rebuilding working features.
-
-Do not add bank accounts/transfers, bank integrations, subscriptions, spending
-limits, AI bookkeeping, FX, recurring services/reminders, analytics infrastructure,
-widgets, App Intents, Notification Service Extensions, PDF statements, new refund
-kinds, Contacts access or a custom release domain. One currency is explicitly
-confirmed per household and fixed; English UI still formats money by locale.
-Separate debts inside a couple are out of scope.
+Exclude bank accounts, transfers and integrations, subscriptions, spending limits,
+AI bookkeeping, FX, recurring services/reminders, analytics infrastructure, widgets,
+App Intents, Notification Service Extensions, PDF statements, new refund kinds,
+Contacts access, a custom release domain and separate debts within a group.
 
 ## 4. Owner decision gates
 
-- **Lifecycle, confirmed:** initial coupling before financial activity, then
-  fixed groups. Defer merging/splitting financially active groups. Departure and
-  erasure do not redistribute old debt; existing active singleton ledgers stay
-  unchanged. The owner confirmed this rule on September 12.
-- **Visual, confirmed:** the owner approved the complete 60-frame interface-v2
-  shared-table direction with “I love it!” on September 12. `DESIGN.md` records
-  the selected world. The rejected three-screen raster and earlier restrained
-  directions are superseded. The approved canvas is not a native build.
-- **Delivery audience, confirmed:** the owner receives this private beta; do not
-  include other testers by assuming the existing Internal group is owner-only.
-  Resolve the owner's existing TestFlight identity and verify the Numa Shared
-  target before delivery. Release docs provide operations, not new data,
-  credential, spend or wider-audience authority.
-
-Continue independent scoped work while a dependent decision waits.
+- Departure and erasure preserve historical debt attribution.
+- Use the approved interface-v2 direction in [DESIGN.md](DESIGN.md). Design
+  approval and implementation evidence establish separate milestones.
+- Deliver only to the owner. Verify the owner's TestFlight identity and Numa
+  Shared target before assignment. Existing group membership alone cannot
+  establish the intended audience.
 
 ## 5. Cost and verification
 
-### Owner-approved autonomy policy — September 12, 2026
+The former numeric caps and 90-minute issue window are retired.
 
-The owner's latest instruction supersedes both the former numeric caps and the
-90-minute issue window. Earlier counts and deadlines remain historical evidence,
-not active stop conditions. No new paid action or wider distribution is implied.
+Use existing authorization for in-scope implementation, review, verification,
+scoped commits, push and named deployment. Keep one active builder per issue and
+one owner per check. Stop the affected action when authority is missing,
+conditions are unsafe or an external dependency blocks it. Continue independent
+authorized work and preserve unrelated changes.
 
-- Complete authorized in-scope work autonomously through implementation, review,
-  verification, scoped commit, push and deployment to the approved target. Keep
-  one active builder per scoped issue.
-- Select verification by risk, with one owner per check and a cumulative evidence
-  ledger. Reuse evidence only after comparing affected source, dependencies and
-  configuration. Change strategy after two equivalent failures; do not repeat
-  ineffective attempts or weaken a check to manufacture success.
-- Diagnose related findings together, correct coherently and review the stable
-  full diff. Keep independent review for material money/auth/privacy/sync/signing
-  changes. Render affected UI journeys and accessibility states; static source
-  or design screenshots are not device evidence.
-- Stop only the affected action for missing authorization, unsafe conditions or
-  genuine external blockers. Continue independent authorized work. Do not request
-  routine permission to continue. Preserve unrelated work and agreed scope.
-- Existing named release authority applies. New spending, destructive/data or
-  credential changes, expanded audiences and unresolved owner-only choices still
-  require a decision. Never weaken privacy, security or release gates.
+Choose checks by risk and keep cumulative evidence. Reuse it only after comparing
+affected source, dependencies and configuration. Change strategy after two
+equivalent failures.
+Resolve related findings together and review the stable diff without weakening
+checks. Render affected UI and accessibility journeys on the affected client.
 
-Run the required full `./scripts/phase-gate.sh P5` on the final clean immutable
-candidate. Reuse valid checks and repeat only invalidated evidence or unresolved
-failures, including the mandatory full matrix when executable inputs change as
-required by `docs/REVIEW-GATE.md`. No extra owner confirmation is needed for a
-required rerun. Reuse compatible dependencies, Simulators and DerivedData. No
-unrequested image-variation loop or new concept approval round.
+Follow the [review gate](docs/REVIEW-GATE.md) for independent review and required
+reruns when executable inputs change. Existing verification authority covers
+required reruns. Reuse compatible dependencies, simulators and DerivedData.
+Skip unrequested design variation or approval rounds.
+
+Use the [release procedure](docs/RELEASE.md) for authorized operations. New spend,
+destructive or data changes, credential changes, expanded audiences and unresolved
+owner-only choices require an owner decision. Keep privacy, security and release
+gates intact.
 
 ## 6. References and baseline
 
-Durable contracts: `docs/CORE.md`, `docs/IDENTITY.md`, `docs/PERSISTENCE.md`,
-`docs/CSV.md`, `docs/ACCOUNT-DELETION.md`, `docs/PRIVACY.md`, `docs/PUSH.md`.
-Review/release safeguards: `docs/REVIEW-GATE.md`, `docs/RELEASE.md`.
-
-Planning baseline: `dfa11eb561b7b84d1b99df92c3845e57df7bd690`, branch `v1-ship`;
-P0–P4 baseline `4d3a46150030644002f8e36948892c8969d1325a`. The planning baseline declared
-1.0 (8) and iOS 27; ARS-112 lowered the floor to iOS 26 in `6cbae7f`. Neither
-source configuration nor compatibility checks are refreshed delivery evidence.
+The durable contracts are in [docs](docs/). Historical planning started at
+`dfa11eb561b7b84d1b99df92c3845e57df7bd690` on `v1-ship`, with P0–P4 at
+`4d3a46150030644002f8e36948892c8969d1325a`. ARS-112 lowered the original iOS 27
+floor to iOS 26 in `6cbae7f`.

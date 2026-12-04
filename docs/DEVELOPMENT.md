@@ -1,6 +1,9 @@
 # Development environment
 
-Numa Shared supports iOS 26.0 and later and builds in Swift 6 mode with complete strict-concurrency checking. The app target uses MainActor default isolation; the pure core and persistence packages do not. The app, native/UI test targets, and Core/Sync package floors are all iOS 26.0. Native Liquid Glass remains available at that minimum; do not introduce a separate older-iOS visual design.
+Use Xcode 27 for native work. See the [verification map](CI.md) for the current
+Expo client. The Swift targets and Simulator gates below cover the legacy app.
+Use native Liquid Glass at the iOS 26 deployment floor without introducing a
+separate older-iOS visual design.
 
 The pure ledger contract and package test command are documented in [`CORE.md`](CORE.md). The GRDB schema, queue ordering, undo recovery, and persistence test command are documented in [`PERSISTENCE.md`](PERSISTENCE.md).
 

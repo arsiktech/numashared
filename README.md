@@ -33,53 +33,17 @@ whom. It records repayments made elsewhere and **never moves money**.
 | `app-store/` | Store copy and screenshots |
 | `docs/` | Subsystem contracts, privacy, push, CSV, account deletion, release runbook |
 
-Product truth lives in [PRODUCT.md](PRODUCT.md), vocabulary in
-[CONTEXT.md](CONTEXT.md), beta scope and exclusions in [GOAL_BRIEF.md](GOAL_BRIEF.md),
-and dated decisions in [DECISIONS.md](DECISIONS.md). The contracts below and
-the subsystem docs apply across both clients. Execution guidance stays private.
-
-## Product contracts
-
-- Money is integer minor units with an ISO 4217 currency. Splits sum exactly;
-  balances are reducer-derived and zero-sum.
-- History is append-only. Corrections and voids are visible events; replay is
-  idempotent. Only an unsent event inside its undo window may disappear. The
-  server validates and sequences events; clients derive balances.
-- Local data comes before sign-in and reconciles without loss, duplication or
-  reordering or cross-account leakage. Authored-text erasure survives replay
-  and export.
-- Color identifies people and groups, never financial direction.
-  Equivalent tap/gesture paths, accessibility, Reduce Motion and Reduce
-  Transparency remain product requirements.
+See [product requirements](PRODUCT.md), the [glossary](CONTEXT.md),
+the [private-beta scope](GOAL_BRIEF.md) and [dated decisions](DECISIONS.md).
+Subsystem contracts apply across both clients. Keep execution guidance private.
 
 ## Run the checks
 
-Use Node 22 and the locked dependencies, plus Xcode 27 for native work.
-
-```bash
-npm ci
-# Install the current app's dependencies too: backend integration tests import it.
-npm ci --prefix app
-npm run typecheck --prefix app
-npm test --prefix app
-npm run native:check --prefix app
-npm run backend:typecheck
-npm run backend:test
-npm run branding:test
-npm run build:home:check
-npm run hygiene:test
-npm run web-host:test
-npm run card-sync:test
-swift test --package-path NumaSharedCore
-swift test --package-path NumaSharedSync
-```
+Use the [CI commands](docs/CI.md) with the locked dependencies. See
+[development](docs/DEVELOPMENT.md) for the native toolchain.
 
 Run local Convex only through `scripts/convex-local.sh` or
-`scripts/with-convex-local-e2e.sh`; they isolate it from cloud deployments. The
-legacy Swift compatibility matrix is `./scripts/phase-gate.sh P5`, not an Expo
-release gate. There is no committed rendered current-app journey check; CI's
-sync integration uses simulated clients, not rendered screens. See
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/CI.md](docs/CI.md).
+`scripts/with-convex-local-e2e.sh` to isolate it from cloud deployments.
 
 ## Contributing and security
 
