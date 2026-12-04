@@ -1,8 +1,5 @@
 # Numa Shared
 
-Current implementation: the Expo client in [`app/`](app/README.md) is current.
-The SwiftUI app in `ios/` is legacy; the product brief below remains unchanged.
-
 <!-- impeccable:product-schema 1 -->
 
 ## Platform
@@ -34,33 +31,22 @@ the household spreadsheet's expense and repayment workflow, not the bank.
 - One expense flow records who paid and who benefited. Shared and personal
   expenses are split presets, not separate ledger systems.
 - Payments, allocated shares, and recorded repayments determine group balances.
-- Configure budget groups before financial activity. Once expenses are recorded, defer
-  merging or splitting their budget groups. Departure and account erasure do not
-  redistribute existing debts; historical group ownership stays intact.
-- One currency is explicitly confirmed per household and then fixed. Foreign
-  entry and conversion are outside this beta; money remains locale-formatted.
-- Preserve exact integer-money accounting, visible corrections, idempotent
-  replay, offline safety, account isolation, and existing data.
-- Native SwiftUI, supporting iOS 26 and later; use the existing ledger/sync
-  implementation where suitable. English is the only first-release language.
+- Departure and account erasure preserve existing debts and their group ownership.
+- Confirm each household's currency explicitly and format amounts by locale.
+  Foreign entry and conversion are outside this beta.
+- Preserve visible corrections, offline recovery, account isolation and existing data.
+- The first release is for iPhone on iOS 26 or later, in English.
 - First release: polished, free private beta delivered to the owner only. Pricing
   follows household feedback; no wider tester access is authorized here.
 - No pooled-money account, bank connection, spending-limit planner, or subscription
   system in this release.
-- The owner approved the 60-frame `design/interface-v2/` shared-table direction
-  on September 12 with “I love it!”; `DESIGN.md` is the selected visual system.
-  The rejected three-screen raster and earlier restrained concepts are superseded.
-  Approval is of the design, not evidence of native implementation or delivery.
+- Use the approved shared-table direction in [DESIGN.md](DESIGN.md).
 
 ## Brand Commitments
 
-The name is Numa Shared. A tactile sphere/orb is the signature interaction.
-The owner explicitly wants a **fun, colorful, social** app: amazing to use and
-something people want to recommend to friends. Premium means exceptional craft,
-not a serious, muted financial aesthetic. Use vibrant group identities and
-playful, purposeful interaction while making debt direction and amounts clear.
-The initial restrained concept directions are superseded by this clarification;
-they are not approved designs.
+The tactile orb is the signature interaction. Keep the app **fun, colorful and
+social** through vibrant group identities and purposeful motion. Make debt
+direction and amounts explicit.
 
 ## Product Principles
 
@@ -78,9 +64,5 @@ never delay financial entry or conceal an action.
 
 ## Evidence on Hand
 
-Confirmed in the owner's September 12, 2026 interview. The linked household
-spreadsheet was inspected read-only as workflow guidance; its personal financial
-rows are not fixtures and must not be copied into Git or Linear. Existing app
-code and historical design documents are implementation references. The explicit
-interface-v2 approval selects the direction; existing receipts do not verify the
-redesigned app.
+The September 12, 2026 owner interview and read-only spreadsheet review informed
+these workflows. Keep real household rows out of Git, Linear and test fixtures.
