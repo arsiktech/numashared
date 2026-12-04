@@ -65,3 +65,51 @@ describe('durable saves', () => {
     expect(ids).toContain(b);
   });
 });
+
+describe('household setup after recording money', () => {
+  function createLocalHousehold() {
+    return store.createHousehold({
+      name: 'Test home',
+      currency: 'EUR',
+      youName: 'Ari',
+      others: ['Sam', 'Mia'],
+    });
+  }
+
+  async function recordOpeningBalance() {
+    const h = store.activeHousehold(store.getState())!;
+    await store.setOpeningBalance(h, [{
+      fromGroupId: h.groups[0].id,
+      toGroupId: h.groups[1].id,
+      amount: 1_000,
+    }]);
+  }
+
+  test('keeps the local household currency once money has been recorded', async () => {
+    const id = createLocalHousehold();
+    store.setCurrency(id, 'USD');
+    expect(store.activeHousehold(store.getState())?.currency).toBe('USD');
+    await recordOpeningBalance();
+
+    store.setCurrency(id, 'JPY');
+
+    expect(
+      store.activeHousehold(store.getState())?.currency,
+      'Local household currency must stay fixed after the first financial record',
+    ).toBe('USD');
+  });
+
+  test('refuses to split a group with recorded money', async () => {
+    const id = createLocalHousehold();
+    const [ari, sam, mia] = store.activeHousehold(store.getState())!.people;
+    store.setGroups(id, [{ memberIds: [ari.id, sam.id] }, { memberIds: [mia.id] }]);
+    await recordOpeningBalance();
+    const groups = store.activeHousehold(store.getState())!.groups;
+
+    expect(
+      () => store.setGroups(id, [ari, sam, mia].map(({ id: memberId }) => ({ memberIds: [memberId] }))),
+      'Local budget groups must stay fixed after the first financial record',
+    ).toThrow('Groups are fixed once money is recorded.');
+    expect(store.activeHousehold(store.getState())?.groups).toEqual(groups);
+  });
+});
