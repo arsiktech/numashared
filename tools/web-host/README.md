@@ -34,7 +34,9 @@ hostname must not be attached to another Pages project or Worker.
 - Backend (Convex) environment:
   - `NUMA_SHARED_WEB_ORIGINS=https://shared.numaworth.com`
   - `NUMA_SHARED_WEB_APP_URL=https://shared.numaworth.com/app`
-  - `NUMA_SHARED_TESTFLIGHT_URL=https://testflight.apple.com/join/…` while in beta
+  - `NUMA_SHARED_APP_STORE_URL=https://apps.apple.com/app/numa-shared/id6790012321`: the home page's
+    App Store badge and the invite pages' iPhone link. Without it, invites fall back to
+    `NUMA_SHARED_TESTFLIGHT_URL=https://testflight.apple.com/join/…`
 - Apple (Sign in with Apple on the web): a Services ID grouped with the app's App ID
   (`tech.arsik.numashared`), with domain `shared.numaworth.com` and return URL
   `https://shared.numaworth.com/app/`. Backend: `SIWA_WEB_CLIENT_ID=<Services ID>` and

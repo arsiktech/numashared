@@ -57,9 +57,8 @@
 <div class="copy copy--hello">
 <h1>Shared expenses,<br>made clear.</h1>
 <p class="lede">For couples, flatmates and families who share costs. One shared record of who paid and who owes whom.</p>
-<!--web--><p class="actions"><a class="button" href="{{WEB_APP_URL}}/">Open the web app</a><a class="link" href="mailto:{{SUPPORT_EMAIL}}?subject=Numa%20Shared%20TestFlight">Ask to test the iPhone app</a></p>
-<p class="fine">Free during the beta. No account needed to start. Never moves money: you record repayments after you make them.</p><!--/web--><!--noweb--><p class="actions"><a class="button" href="mailto:{{SUPPORT_EMAIL}}?subject=Numa%20Shared%20TestFlight">Request TestFlight access</a></p>
-<p class="fine">Never moves money. Record repayments after you make them.<br>Free during the beta. Beta access is by invitation.</p><!--/noweb-->
+<!--appstore--><p class="actions"><a class="store" href="{{APP_STORE_URL}}"><img src="/assets/app-store-badge.svg?v={{BADGE_VERSION}}" width="156" height="52" alt="Download on the App Store"></a><!--web--><a class="link" href="{{WEB_APP_URL}}/">Open the web app</a><!--/web--></p><!--/appstore--><!--noappstore--><!--web--><p class="actions"><a class="button" href="{{WEB_APP_URL}}/">Open the web app</a></p><!--/web--><!--/noappstore-->
+<p class="fine">Free, with no ads. No account needed to start. Never moves money: you record repayments after you make them.</p>
 </div>
 </section>
 
@@ -105,18 +104,16 @@
 
 <section class="act act--close" id="request" data-act>
 <div class="copy">
-<!--web--><h2>Try it now.</h2>
-<p>It works in your browser today, and there is a private beta of the iPhone app.</p>
-<p class="actions"><a class="button" href="{{WEB_APP_URL}}/">Open the web app</a><a class="link" href="mailto:{{SUPPORT_EMAIL}}?subject=Numa%20Shared%20TestFlight">Ask to test the iPhone app</a></p>
-<p class="fine">Free during the beta. Never moves money.</p><!--/web--><!--noweb--><h2>Join the beta.</h2>
-<p>Private beta for iPhone. Request access and we will reply with next steps.</p>
-<p class="actions"><a class="button" href="mailto:{{SUPPORT_EMAIL}}?subject=Numa%20Shared%20TestFlight">Request TestFlight access</a></p>
-<p class="fine">Never moves money. Free during the beta. Beta access is by invitation.</p><!--/noweb-->
+<h2>Try it now.</h2>
+<!--appstore--><p>Get it on iPhone and iPad<!--web-->, or start in your browser<!--/web-->.</p>
+<p class="actions"><a class="store" href="{{APP_STORE_URL}}"><img src="/assets/app-store-badge.svg?v={{BADGE_VERSION}}" width="156" height="52" alt="Download on the App Store"></a><!--web--><a class="link" href="{{WEB_APP_URL}}/">Open the web app</a><!--/web--></p><!--/appstore--><!--noappstore--><!--web--><p>It works in your browser.</p>
+<p class="actions"><a class="button" href="{{WEB_APP_URL}}/">Open the web app</a></p><!--/web--><!--/noappstore-->
+<p class="fine">Free, with no ads. Never moves money.</p>
 </div>
 </section>
 
 </div>
 </main>
-<footer class="foot"><span>Numa Shared · Household expenses</span><div><!--web--><a href="{{WEB_APP_URL}}/">Open the app</a><!--/web--><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="mailto:{{SUPPORT_EMAIL}}">Contact</a></div></footer>
+<footer class="foot"><span>Numa Shared · Household expenses</span><div><!--web--><a href="{{WEB_APP_URL}}/">Open the app</a><!--/web--><!--appstore--><a href="{{APP_STORE_URL}}">App Store</a><!--/appstore--><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="mailto:{{SUPPORT_EMAIL}}">Contact</a></div></footer>
 </body>
 </html>
