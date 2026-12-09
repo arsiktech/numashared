@@ -135,17 +135,19 @@ describe("free-host web entry", () => {
     expect(body).toContain('href="/privacy"');
     expect(body).toContain('href="/support"');
     expect(body).toContain('href="/terms"');
-    expect(body).toContain("mailto:support@example.com?subject=Numa%20Shared%20TestFlight");
+    expect(body).toContain('class="store" href="https://apps.apple.com/app/id1234567890"><img src="/assets/app-store-badge.svg?v=');
+    expect(body).toContain('alt="Download on the App Store"');
+    expect(body).not.toMatch(/TestFlight|beta/i);
     expect(body).not.toContain("{{");
     expect(body).not.toContain("shared.numaworth.com");
     expect(body).not.toContain("\u2014");
     // Progressive enhancement: one same-origin script, no inline script, no
-    // third-party hosts, and every claim stays inside the private-beta rules.
+    // third-party hosts beyond the App Store listing, and no claims the product can't back.
     expect(body.match(/<script\b/gi)).toHaveLength(1);
     expect(body).toMatch(/<script src="\/assets\/home\.js\?v=[0-9a-f]{10}"><\/script>/);
     expect(body).not.toMatch(/https?:\/\/(?!apps\.apple\.com)/i);
     expect(body).not.toMatch(/<link\b[^>]*rel=["']stylesheet["']/i);
-    expect(body).not.toMatch(/free forever|no data collection|public beta|available on the App Store/i);
+    expect(body).not.toMatch(/free forever|no data collection/i);
     for (const match of body.matchAll(/src="(\/assets\/[^"]+)"/g)) {
       expect(match[1]).toMatch(/^\/assets\/[a-z0-9.-]+\?v=[0-9a-f]{10}$/);
     }
@@ -164,6 +166,11 @@ describe("free-host web entry", () => {
     const fontBytes = new Uint8Array(await font.arrayBuffer());
     expect(String.fromCharCode(...fontBytes.slice(0, 4))).toBe("wOF2");
 
+    const badge = await t.fetch("/assets/app-store-badge.svg");
+    expect(badge.status).toBe(200);
+    expect(badge.headers.get("content-type")).toBe("image/svg+xml");
+    expect(badge.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await badge.text()).toMatch(/^<svg\b/);
     for (const name of ["app-home.webp", "app-expense.webp"]) {
       const image = await t.fetch(`/assets/${name}`);
       expect(image.status).toBe(200);
@@ -216,37 +223,38 @@ describe("free-host web entry", () => {
     vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "https://shared.example.com/app");
     const t = convexTest(schema, modules);
     const body = await (await t.fetch("/")).text();
-    expect(body).toContain('class="button" href="https://shared.example.com/app/">Open the web app');
+    expect(body).toContain('class="link" href="https://shared.example.com/app/">Open the web app');
     expect(body).toContain('class="orb orb--link" data-orb href="https://shared.example.com/app/"');
     // The orb is a real link, so nothing around it may hide it from screen readers: the stage's
     // decorative parts carry aria-hidden themselves.
     expect(body).not.toMatch(/class="stage"[^>]*aria-hidden/);
     expect(body).not.toMatch(/<a\b[^>]*aria-hidden/);
-    expect(body).toContain("Free during the beta.");
-    expect(body).toContain("Ask to test the iPhone app");
-    expect(body).not.toContain("<!--web-->");
-    expect(body).not.toContain("<!--noweb-->");
+    expect(body).toContain("Free, with no ads.");
+    expect(body).not.toContain("<!--");
     expect(body).not.toContain("{{");
     expect(body).not.toMatch(/Come to the table|Press the orb|on this iPhone/);
 
     vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
     const plain = await (await t.fetch("/")).text();
     expect(plain).not.toContain("Open the web app");
-    expect(plain).toContain("Request TestFlight access");
+    expect(plain).not.toContain("start in your browser");
+    expect(plain).toContain('class="store" href="https://apps.apple.com/app/id1234567890"');
     expect(plain).not.toContain("<!--");
   });
 
-  test("offers invitation-only beta access without requiring an App Store listing", async () => {
+  test("without an App Store listing the home page offers only the web app", async () => {
     vi.stubEnv("NUMA_SHARED_APP_STORE_URL", "");
+    vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "https://shared.example.com/app");
     const t = convexTest(schema, modules);
     const response = await t.fetch("/");
     const body = await response.text();
 
     expect(response.status).toBe(200);
-    expect(body).toContain("Private beta for iPhone");
-    expect(body).toContain("Beta access is by invitation.");
-    expect(body).toContain("mailto:support@example.com?subject=Numa%20Shared%20TestFlight");
+    expect(body).toContain('class="button" href="https://shared.example.com/app/">Open the web app');
+    expect(body).toContain("It works in your browser.");
     expect(body).not.toContain("apps.apple.com");
+    expect(body).not.toContain("app-store-badge");
+    expect(body).not.toContain("<!--");
 
     const support = await t.fetch("/support");
     expect(support.status).toBe(200);
@@ -296,6 +304,16 @@ describe("free-host web entry", () => {
 
     vi.stubEnv("NUMA_SHARED_TESTFLIGHT_URL", "https://example.com/join/AbCd1234");
     expect((await t.fetch("/join/abc-123")).status).toBe(503);
+  });
+
+  test("invites send people to the App Store once there is a listing, even with a beta link set", async () => {
+    vi.stubEnv("NUMA_SHARED_TESTFLIGHT_URL", "https://testflight.apple.com/join/AbCd1234");
+    const t = convexTest(schema, modules);
+    await seedInvite(t, { code: "ABC123", potName: "Casa Mar" });
+
+    const body = await (await t.fetch("/join/abc-123")).text();
+    expect(body).toContain('href="https://apps.apple.com/app/id1234567890">Get Numa Shared on the App Store');
+    expect(body).not.toContain("testflight.apple.com");
   });
 
   test("the web app's origin, and only it, may call the endpoints it uses", async () => {

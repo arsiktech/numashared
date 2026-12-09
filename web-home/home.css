@@ -50,6 +50,10 @@ p{margin:0;text-wrap:pretty}
 .act--hello .button:focus-visible,.act--close .button:focus-visible{outline-color:var(--ink)}
 @media (hover:hover) and (pointer:fine){.button:hover{background:#1a1f1c}}
 .link{display:inline-flex;align-items:center;min-height:52px;margin-left:var(--s4);font-weight:650;color:var(--ink)}
+.store{display:inline-flex;vertical-align:middle;border-radius:10px;transition:transform .14s var(--ease)}
+.store img{display:block;width:auto;height:52px}
+.store:active{transform:scale(.97)}
+.store:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
 .pill__go{background:var(--ink);color:var(--paper)!important;margin-left:var(--s1)}
 .receipt{margin:var(--s5) 0 0;padding:var(--s4) var(--s5);background:#fff;border:1px solid var(--line);border-radius:var(--r2);max-width:30rem}
 .receipt div{display:flex;justify-content:space-between;gap:var(--s4);padding:var(--s2) 0;border-bottom:1px solid var(--line);font-size:.95rem}
@@ -214,5 +218,5 @@ html.rm .act--hello .copy>*,html.rm .pill{animation:none}
 @media (max-width:900px){html.rm .phone{transform:translateY(-50%)}}
 @media (prefers-reduced-motion:reduce){
 html.live .act--hello .copy>*,html.live .pill{animation:none}
-.button,.orb__glyph{transition:none}
+.button,.store,.orb__glyph{transition:none}
 }

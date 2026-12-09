@@ -97,7 +97,7 @@ export function readInvitePageConfiguration(
 
 /**
  * The ways to get going from an invite: the web app (with the code filled in), then the iPhone app
- * from TestFlight while in beta, else from the App Store.
+ * from the App Store, else from the TestFlight beta when there is no listing.
  */
 function inviteActions(configuration: InvitePageConfiguration, inviteCode?: string): string {
   const out: string[] = [];
@@ -105,10 +105,10 @@ function inviteActions(configuration: InvitePageConfiguration, inviteCode?: stri
     const href = `${configuration.webAppURL}/join${inviteCode ? `?code=${encodeURIComponent(inviteCode)}` : ""}`;
     out.push(`<a class="button" rel="noopener noreferrer" href="${escapeHTML(href)}">Open in your browser</a>`);
   }
-  if (configuration.testFlightURL) {
-    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.testFlightURL)}">Get the iPhone app (TestFlight beta)</a>`);
-  } else if (configuration.appStoreURL) {
+  if (configuration.appStoreURL) {
     out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.appStoreURL)}">Get Numa Shared on the App Store</a>`);
+  } else if (configuration.testFlightURL) {
+    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.testFlightURL)}">Get the iPhone app (TestFlight beta)</a>`);
   }
   return out.length ? `<p class="actions">${out.join(" ")}</p>` : "";
 }
@@ -195,16 +195,23 @@ export function aasaDocument(configuration: AasaConfiguration) {
   };
 }
 
+/** Keeps `<!--name-->…<!--/name-->` blocks when `shown`, `<!--noname-->…<!--/noname-->` otherwise. */
+function toggleBlocks(html: string, name: string, shown: boolean): string {
+  const block = (tag: string) => new RegExp(`<!--${tag}-->([\\s\\S]*?)<!--\\/${tag}-->`, "g");
+  return html.replace(block(name), shown ? "$1" : "").replace(block(`no${name}`), shown ? "" : "$1");
+}
+
 export function marketingHTML(
   configuration: SupportPageConfiguration,
-  webAppURL?: string,
+  links: Pick<InvitePageConfiguration, "appStoreURL" | "webAppURL">,
 ): string {
   // The home page is authored in web-home/ and generated into homePage.generated.ts
-  // (npm run build:home). The support address and, when there is one, the web app's address are
-  // substituted at request time; <!--web--> blocks show only with a web app, <!--noweb--> only without.
-  return homeTemplate
-    .replace(/<!--web-->([\s\S]*?)<!--\/web-->/g, webAppURL ? "$1" : "")
-    .replace(/<!--noweb-->([\s\S]*?)<!--\/noweb-->/g, webAppURL ? "" : "$1")
+  // (npm run build:home). The support address, the web app's address and the App Store listing are
+  // substituted at request time. <!--web--> and <!--appstore--> blocks show only when that link is
+  // configured; <!--noweb--> and <!--noappstore--> only when it isn't.
+  const { appStoreURL, webAppURL } = links;
+  return toggleBlocks(toggleBlocks(homeTemplate, "appstore", Boolean(appStoreURL)), "web", Boolean(webAppURL))
+    .replaceAll("{{APP_STORE_URL}}", escapeHTML(appStoreURL ?? ""))
     .replaceAll("{{WEB_APP_URL}}", escapeHTML(webAppURL ?? ""))
     .replaceAll("{{SUPPORT_EMAIL}}", escapeHTML(configuration.supportEmail));
 }

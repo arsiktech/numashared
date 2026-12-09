@@ -189,7 +189,7 @@ export const aasa = httpAction(async () => {
 export const marketing = httpAction(async () => {
   try {
     return new Response(
-      marketingHTML(readSupportPageConfiguration(process.env), readInvitePageConfiguration(process.env).webAppURL),
+      marketingHTML(readSupportPageConfiguration(process.env), readInvitePageConfiguration(process.env)),
       { status: 200, headers: marketingSecurityHeaders },
     );
   } catch {

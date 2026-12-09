@@ -16,16 +16,19 @@ const assets = {
   "app-home.webp": { buf: rd(src("assets", "app-09-home.webp")), type: "image/webp" },
   "app-expense.webp": { buf: rd(src("assets", "app-22-expense.webp")), type: "image/webp" },
   "bricolage-700.woff2": { buf: rd(src("assets", "bricolage-700.woff2")), type: "font/woff2" },
+  // Apple's "Download on the App Store" badge, unmodified, from Apple's marketing tools.
+  "app-store-badge.svg": { buf: rd(src("assets", "app-store-badge.svg")), type: "image/svg+xml" },
 };
 const js = rd(src("home.js"));
 const v = {
   JS_VERSION: hash(js),
   IMG_VERSION: hash(Buffer.concat([assets["app-home.webp"].buf, assets["app-expense.webp"].buf])),
   FONT_VERSION: hash(assets["bricolage-700.woff2"].buf),
+  BADGE_VERSION: hash(assets["app-store-badge.svg"].buf),
 };
 let css = rd(src("home.css")).toString("utf8").replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? `{{${k}}}`);
 css = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n{2,}/g, "\n").trim();
-let html = rd(src("page.html")).toString("utf8").replace("{{CSS}}", () => css).replace(/\{\{(JS_VERSION|IMG_VERSION)\}\}/g, (_, k) => v[k]);
+let html = rd(src("page.html")).toString("utf8").replace("{{CSS}}", () => css).replace(/\{\{(JS_VERSION|IMG_VERSION|BADGE_VERSION)\}\}/g, (_, k) => v[k]);
 
 if (/\u2014/.test(html) || /\u2014/.test(css)) throw new Error("em dash in page source");
 
