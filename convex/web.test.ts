@@ -312,7 +312,7 @@ describe("free-host web entry", () => {
     await seedInvite(t, { code: "ABC123", potName: "Casa Mar" });
 
     const body = await (await t.fetch("/join/abc-123")).text();
-    expect(body).toContain('href="https://apps.apple.com/app/id1234567890">Get Numa Shared on the App Store');
+    expect(body).toContain('href="https://apps.apple.com/app/id1234567890">Download on the App Store');
     expect(body).not.toContain("testflight.apple.com");
   });
 

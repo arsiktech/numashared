@@ -106,7 +106,7 @@ function inviteActions(configuration: InvitePageConfiguration, inviteCode?: stri
     out.push(`<a class="button" rel="noopener noreferrer" href="${escapeHTML(href)}">Open in your browser</a>`);
   }
   if (configuration.appStoreURL) {
-    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.appStoreURL)}">Get Numa Shared on the App Store</a>`);
+    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.appStoreURL)}">Download on the App Store</a>`);
   } else if (configuration.testFlightURL) {
     out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.testFlightURL)}">Get the iPhone app (TestFlight beta)</a>`);
   }
