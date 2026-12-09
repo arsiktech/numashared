@@ -68,6 +68,13 @@ test("the app, including the Connect page, may not be framed by another site", a
   assert.equal(missing.headers.get("cache-control"), null);
 });
 
+test("the app sends its origin as Referer, which Google Sign-In needs", async () => {
+  // With "no-referrer", Google's sign-in button fails: "The given origin is not allowed for the given client ID".
+  const assets = { fetch: async () => new Response("app", { status: 200 }) };
+  const response = await worker.fetch(new Request("https://shared.numaworth.com/app/setup/account"), { ASSETS: assets });
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+});
+
 test("a feedback address adds its origin to the app connect-src", async () => {
   const assets = { fetch: async () => new Response("app", { status: 200, headers: { "content-type": "text/html" } }) };
   const on = await worker.fetch(new Request("https://shared.numaworth.com/app/"), {
