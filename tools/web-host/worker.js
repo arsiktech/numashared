@@ -61,7 +61,10 @@ export default {
       headers.set('Content-Security-Policy', appContentSecurityPolicy(env));
       headers.set('X-Frame-Options', 'DENY');
       headers.set('X-Content-Type-Options', 'nosniff');
-      headers.set('Referrer-Policy', 'no-referrer');
+      // Not "no-referrer": Google Sign-In checks the page's origin from the Referer header and refuses
+      // ("origin is not allowed") without it. Cross-origin requests still carry only the origin,
+      // never the path or query.
+      headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
       // Bundles and fonts carry a content hash in their names, so a return visit needn't fetch them.
       if (res.ok && /^\/(_expo\/static|assets)\//.test(inner.pathname)) {
         headers.set('Cache-Control', 'public, max-age=31536000, immutable');
