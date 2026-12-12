@@ -6,6 +6,12 @@ package commands.
 Never add a self-hosted runner: this repository is public, so pull requests from
 forks would run code on it.
 
+## Android
+
+Android uses Expo prebuild-on-demand, not a committed native project. See
+[Android release](ANDROID.md) for local signing, isolated emulator QA and the
+remaining Google Cloud, Firebase and Play Console setup.
+
 ## Verification by implementation
 
 For the [Expo app](../app/README.md), the app and backend jobs cover source,
