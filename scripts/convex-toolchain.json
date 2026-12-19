@@ -1,8 +1,8 @@
 {
   "backendVersion": "precompiled-2026-07-06-44f7aa7",
-  "convexCliVersion": "1.52.0",
+  "convexCliVersion": "1.48.0",
   "convexRuntimePackageTreeSha256ByName": {
-    "convex": "efdc0deacd53415d5bec2ab0515c5b43e3524cffaa70edea67246bbf55c94a8f",
+    "convex": "f9f920429854f209bc900eb49f1f6c24e533efaf6052a1352623477e55ac0463",
     "esbuild": "4a98bf939a858c33fadfea8e0bd34ac7681346ec113b113bb8ec96a021606168",
     "@esbuild/darwin-arm64": "7473bb524b41e1d4a33593bfb22947689aad351f0a1d0cbed41d113340b4d9af",
     "prettier": "f63df4fb8a35eae2d9fc7bc378f9921c688ad57dfc5514e30d70dfe667f03d2f",
