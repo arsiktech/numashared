@@ -9,7 +9,7 @@ none may redirect through the old custom host.
 ## Routes
 
 - `GET /` — self-contained Numa Shared marketing page with inline CSS and no script, media, font, or custom-domain dependency.
-- `GET /.well-known/apple-app-site-association` — direct JSON AASA response for `/join/*` only.
+- `GET /alternatives/splitwise/`, `/free-tools/split-calculator/`, `/changelog/` — pages in the home page's style, built from `web-home/`. Only the calculator has a script; it runs in the browser and sends nothing. The comparison states other apps' features from their own pages as of the date on it, so recheck them when editing.\n- `GET /sitemap.xml` — the indexable public routes, with `https://shared.numaworth.com` addresses. A new public page is added in `scripts/build-home.mjs` and in the web host Worker's page list.\n- `GET /.well-known/apple-app-site-association` — direct JSON AASA response for `/join/*` only.
 - `GET /join/<credential>` — generic, non-indexed Open Graph page. It performs no invite lookup, so crawlers receive no pot, member, status, or financial detail.
 - `POST /join/<credential>` — deliberate reveal. Browser requests receive a limited HTML result with the human-typable code; clients requesting JSON receive invite status and, only while active, pot name, invite kind, expiry, and a ten-minute signed claim ticket.
 - `GET /privacy` — configured controller/privacy notice.

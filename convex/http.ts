@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 
 import { mcp } from "./agentMcp";
 import * as agentOAuth from "./agentOAuth";
+import { subpageTemplates } from "./lib/homePage.generated";
 import { spendsHttp } from "./cardSync";
 import { balancesHttp } from "./proBalances";
 import { preflight, withCors } from "./lib/cors";
@@ -23,7 +24,9 @@ import {
   inviteResolve,
   marketing,
   marketingAsset,
+  marketingSubpage,
   privacy,
+  sitemap,
   support,
   terms,
 } from "./web";
@@ -32,6 +35,10 @@ const http = httpRouter();
 
 http.route({ path: "/", method: "GET", handler: marketing });
 http.route({ pathPrefix: "/assets/", method: "GET", handler: marketingAsset });
+for (const path of Object.keys(subpageTemplates)) {
+  http.route({ path, method: "GET", handler: marketingSubpage });
+}
+http.route({ path: "/sitemap.xml", method: "GET", handler: sitemap });
 http.route({ path: "/auth/apple/exchange", method: "POST", handler: withCors(appleExchange) });
 http.route({
   path: "/auth/apple/notifications",

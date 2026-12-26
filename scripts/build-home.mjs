@@ -1,7 +1,7 @@
-// Assemble the Numa Shared home page.
+// Assemble the Numa Shared home page, the pages beside it and the sitemap.
 //   node scripts/build-home.mjs          -> convex/lib/homePage.generated.ts
 //   node scripts/build-home.mjs --check  -> fails if the generated file is stale
-// Sources: web-home/page.html, home.css, home.js, assets/*
+// Sources: web-home/page.html, home.css, home.js, subpage.*, split-calculator.js, pages/*, assets/*
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -20,17 +20,65 @@ const assets = {
   "app-store-badge.svg": { buf: rd(src("assets", "app-store-badge.svg")), type: "image/svg+xml" },
 };
 const js = rd(src("home.js"));
+const calculatorJs = rd(src("split-calculator.js"));
+// The address the public pages are known by: canonical links and the sitemap use it.
+const SITE = "https://shared.numaworth.com";
+// The pages beside the home page. Each body is web-home/pages/<name>.html.
+const subpages = [
+  {
+    path: "/alternatives/splitwise/",
+    name: "splitwise",
+    title: "Splitwise alternative for households: Numa Shared vs Splitwise and Tricount",
+    description: "An honest comparison of Numa Shared, Splitwise and Tricount for sharing household costs: price, limits, splits, currencies and platforms.",
+  },
+  {
+    path: "/free-tools/split-calculator/",
+    name: "split-calculator",
+    title: "Free household split calculator | Numa Shared",
+    description: "Split household costs equally or by parts and see who should pay whom. Free, no account, and the numbers stay in your browser.",
+    script: "split-calculator.js",
+  },
+  {
+    path: "/changelog/",
+    name: "changelog",
+    title: "Changelog | Numa Shared",
+    description: "Released changes to Numa Shared, the shared household expense ledger.",
+  },
+];
+// Public, indexable routes. Invite pages and the web app are deliberately not listed.
+const sitemapPaths = ["/", ...subpages.map((p) => p.path), "/privacy", "/support", "/terms"];
 const v = {
+  CALCULATOR_VERSION: hash(calculatorJs),
   JS_VERSION: hash(js),
   IMG_VERSION: hash(Buffer.concat([assets["app-home.webp"].buf, assets["app-expense.webp"].buf])),
   FONT_VERSION: hash(assets["bricolage-700.woff2"].buf),
   BADGE_VERSION: hash(assets["app-store-badge.svg"].buf),
 };
-let css = rd(src("home.css")).toString("utf8").replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? `{{${k}}}`);
-css = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n{2,}/g, "\n").trim();
-let html = rd(src("page.html")).toString("utf8").replace("{{CSS}}", () => css).replace(/\{\{(JS_VERSION|IMG_VERSION|BADGE_VERSION)\}\}/g, (_, k) => v[k]);
+const styles = (file) => rd(src(file)).toString("utf8").replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? `{{${k}}}`)
+  .replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n{2,}/g, "\n").trim();
+const css = styles("home.css");
+const versions = (text) => text.replace(/\{\{(JS_VERSION|IMG_VERSION|BADGE_VERSION)\}\}/g, (_, k) => v[k]);
+const html = versions(rd(src("page.html")).toString("utf8").replace("{{CSS}}", () => css));
 
-if (/\u2014/.test(html) || /\u2014/.test(css)) throw new Error("em dash in page source");
+const shell = rd(src("subpage.html")).toString("utf8");
+const subCss = `${css}\n${styles("subpage.css")}`;
+const pages = Object.fromEntries(subpages.map((page) => [page.path, versions(shell
+  .replace("{{CSS}}", () => subCss)
+  .replace("{{BODY}}", () => rd(src("pages", `${page.name}.html`)).toString("utf8").trim())
+  .replace("{{TITLE}}", () => page.title)
+  .replace("{{DESCRIPTION}}", () => page.description)
+  .replace("{{CANONICAL}}", () => `${SITE}${page.path}`)
+  .replace("{{SCRIPT}}", () => page.script ? `<script src="/assets/${page.script}?v=${v.CALCULATOR_VERSION}" defer></script>\n` : ""))]));
+
+const sitemap = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ...sitemapPaths.map((p) => `<url><loc>${SITE}${p}</loc></url>`),
+  "</urlset>",
+  "",
+].join("\n");
+
+if ([html, css, subCss, sitemap, ...Object.values(pages)].some((text) => /\u2014/.test(text))) throw new Error("em dash in page source");
 
 const outFile = path.join(here, "..", "convex", "lib", "homePage.generated.ts");
 const check = process.argv.includes("--check");
@@ -40,6 +88,11 @@ const lines = [
   "",
   `export const homeTemplate = ${JSON.stringify(html)};`,
   `export const homeScript = ${JSON.stringify(js.toString("utf8"))};`,
+  `export const calculatorScript = ${JSON.stringify(calculatorJs.toString("utf8"))};`,
+  `export const sitemapXML = ${JSON.stringify(sitemap)};`,
+  "export const subpageTemplates: Readonly<Record<string, string>> = {",
+  ...Object.entries(pages).map(([p, t]) => `  ${JSON.stringify(p)}: ${JSON.stringify(t)},`),
+  "};",
   "export const homeAssets: Readonly<Record<string, { type: string; base64: string }>> = {",
   ...Object.entries(assets).map(([n, a]) => `  ${JSON.stringify(n)}: { type: ${JSON.stringify(a.type)}, base64: ${JSON.stringify(a.buf.toString("base64"))} },`),
   "};",

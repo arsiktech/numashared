@@ -1,0 +1,33 @@
+<section class="band band--top">
+<div class="wrap">
+<h1>Household split calculator</h1>
+<p class="lede">Add who lives with you and what each person paid. See everyone’s share and who should pay whom.</p>
+<p class="fine">Free, no account. The numbers stay in your browser and are gone when you reload.</p>
+</div>
+</section>
+<div class="body">
+<div class="wrap">
+<noscript><p class="card">This calculator needs JavaScript.</p></noscript>
+<div class="calc" data-calc hidden>
+<h2>Who shares the costs</h2>
+<p class="note">Parts set each share. Leave 1 each to split equally. Use 2 for a couple, or 60 and 40 for a percentage split.</p>
+<div data-people></div>
+<button type="button" class="calc__add" data-add-person>Add person or group</button>
+
+<h2>What was paid</h2>
+<label class="calc__currency">Currency<select data-currency><option value="€">€ Euro</option><option value="$">$ Dollar</option><option value="£">£ Pound</option><option value="">No symbol</option></select></label>
+<div data-costs></div>
+<button type="button" class="calc__add" data-add-cost>Add expense</button>
+
+<div class="result" aria-live="polite">
+<h2>Result</h2>
+<p class="calc__error" data-error></p>
+<div data-result></div>
+</div>
+</div>
+
+<h2>How it works</h2>
+<p>All expenses are added up and divided by the parts. Everyone shares every expense. Cents that cannot be divided evenly go one each to the people with the largest remainders, so the shares always add up to the total.</p>
+<p>For a record you can return to, with expenses that only some people share, use Numa Shared.</p>
+</div>
+</div>
