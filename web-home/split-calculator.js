@@ -124,7 +124,7 @@
       var chosen = select.options.length ? select.value : ids[0];
       if (ids.indexOf(chosen) < 0) chosen = "";
       var wanted = ids.map(function (id, i) { return [id, names[i]]; });
-      if (!chosen) wanted.unshift(["", "Choose who paid"]);
+      if (!chosen) wanted.unshift(["", "Choose"]);
       if (select.options.length !== wanted.length || wanted.some(function (w, i) { return select.options[i].value !== w[0] || select.options[i].text !== w[1]; })) {
         select.replaceChildren.apply(select, wanted.map(function (w) { return el("option", { value: w[0] }, [w[1]]); }));
         select.value = chosen;
