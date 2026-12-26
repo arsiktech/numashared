@@ -32,6 +32,7 @@ import {
   termsHTML,
   type PublicInvitePreview,
 } from "./lib/webContent";
+import { sitemapXML, subpageTemplates } from "./lib/homePage.generated";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -58,8 +59,8 @@ const htmlSecurityHeaders = {
   "X-Content-Type-Options": "nosniff",
 };
 
-// The marketing route alone may load its own same-origin script, font and
-// screenshots. Every other HTML route keeps htmlSecurityHeaders unchanged.
+// The home page and the pages beside it may load their own same-origin script,
+// font and images. Every other HTML route keeps htmlSecurityHeaders unchanged.
 const marketingSecurityHeaders = {
   ...htmlSecurityHeaders,
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -196,6 +197,29 @@ export const marketing = httpAction(async () => {
     return unavailableResponse();
   }
 });
+
+/** The pages beside the home page (comparison, calculator, changelog), one per exact path. */
+export const marketingSubpage = httpAction(async (_ctx, request) => {
+  try {
+    const template = subpageTemplates[new URL(request.url).pathname];
+    if (!template) return unavailableResponse();
+    return new Response(
+      marketingHTML(readSupportPageConfiguration(process.env), readInvitePageConfiguration(process.env), template),
+      { status: 200, headers: marketingSecurityHeaders },
+    );
+  } catch {
+    return unavailableResponse();
+  }
+});
+
+export const sitemap = httpAction(async () => new Response(sitemapXML, {
+  status: 200,
+  headers: {
+    "Cache-Control": "public, max-age=3600",
+    "Content-Type": "application/xml; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+  },
+}));
 
 export const marketingAsset = httpAction(async (_ctx, request) => {
   const name = new URL(request.url).pathname.slice("/assets/".length);

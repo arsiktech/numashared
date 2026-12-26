@@ -1,0 +1,67 @@
+/* Pages beside the home page: comparison, calculator, changelog. They reuse home.css. */
+.wrap{max-width:52rem;margin:0 auto}
+.band{padding:var(--s8) var(--gutter)}
+.band--top{background:var(--butter);padding-top:calc(var(--s9) + var(--s3));padding-bottom:var(--s7)}
+.band--close{background:var(--butter)}
+.band--top h1{font-size:clamp(2.1rem,6vw,3.6rem);line-height:1.02}
+.band h1+p,.band h2+p{margin-top:var(--s4)}
+.band--top .fine,.band--close p{color:var(--on-butter)}
+.band--top .fine{margin-top:var(--s4)}
+.body{padding:var(--s7) var(--gutter) var(--s8)}
+.body h2{font-size:clamp(1.6rem,3vw,2.2rem);margin:var(--s7) 0 var(--s4)}
+.body h2:first-child{margin-top:0}
+.body h3{font-family:var(--display);font-size:1.25rem;line-height:1.2;margin:0 0 var(--s2)}
+.body p+p,.body ul+p{margin-top:var(--s4)}
+.body p+ul{margin-top:var(--s3)}
+.body ul{margin:0;padding-left:1.2rem}
+.body li+li{margin-top:var(--s2)}
+.body a{font-weight:650}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r2);padding:var(--s4) var(--s5)}
+.card+.card{margin-top:var(--s3)}
+.note{font-size:.9rem;color:var(--ink2)}
+
+/* Comparison */
+.compare{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:var(--r2);font-size:.95rem;line-height:1.4}
+.compare th,.compare td{padding:var(--s3);text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.compare tr:last-child>*{border-bottom:0}
+.compare thead th{font-family:var(--display);font-size:1.05rem}
+.compare tbody th{width:19%;font-weight:700}
+.compare td{width:27%}
+@media (max-width:640px){
+.compare,.compare tbody,.compare tr,.compare tbody th,.compare td{display:block;width:auto}
+.compare thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.compare tr{padding:var(--s3) var(--s4);border-bottom:1px solid var(--line)}
+.compare tr:last-child{border-bottom:0}
+.compare th,.compare td{padding:0;border:0}
+.compare tbody th{width:auto;font-family:var(--display);font-size:1.1rem;margin-bottom:var(--s1)}
+.compare td{margin-top:var(--s2)}
+.compare td::before{content:attr(data-app);display:block;font-size:.75rem;font-weight:700;color:var(--ink2)}
+}
+
+/* Calculator */
+.calc label{display:flex;flex-direction:column;gap:var(--s1);font-size:.8125rem;font-weight:650;color:var(--ink2);min-width:0}
+.calc input,.calc select{width:100%;min-width:0;min-height:44px;padding:0 var(--s3);border:1px solid #8a8d84;border-radius:var(--r1);background:#fff;color:var(--ink);font:inherit;font-size:1rem}
+.calc input:focus-visible,.calc select:focus-visible,.calc button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.calc input[aria-invalid="true"],.calc select[aria-invalid="true"]{border-color:#A8321A;border-width:2px}
+.calc__row{display:grid;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line);align-items:end}
+.calc__row--person{grid-template-columns:minmax(0,1fr) 6rem 44px}
+.calc__row--cost{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 44px}
+@media (max-width:640px){
+.calc__row--cost{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px}
+.calc__row--cost label:first-child{grid-column:1/-1}
+}
+.calc button{font:inherit;font-weight:650;cursor:pointer;color:var(--ink);background:transparent;border:1px solid var(--ink);border-radius:999px;min-height:44px;padding:0 var(--s4)}
+.calc button:disabled{opacity:.35;cursor:default}
+.calc .calc__remove{width:44px;padding:0;font-size:1.25rem;line-height:1}
+.calc__add{margin-top:var(--s3)}
+.calc__currency{max-width:9rem;margin-bottom:var(--s3)}
+.calc__error{color:#A8321A;font-weight:650;margin-top:var(--s3)!important}
+.calc__error:empty{display:none}
+.result{margin-top:var(--s6)}
+.body .receipt+h3{margin-top:var(--s5)}
+.calc input,.calc select,.calc button{scroll-margin-top:5rem}
+.result .receipt{max-width:none;margin-top:var(--s3)}
+.result .receipt dt{overflow-wrap:anywhere;min-width:0}
+
+/* Changelog */
+.log h2 small{display:block;font-family:var(--text);font-size:.9rem;font-weight:650;letter-spacing:0;color:var(--ink2);margin-bottom:var(--s1)}

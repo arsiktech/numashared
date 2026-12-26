@@ -186,6 +186,61 @@ describe("free-host web entry", () => {
     }
   });
 
+  test("serves a sitemap whose every address is a page that answers", async () => {
+    const t = convexTest(schema, modules);
+    const response = await t.fetch("/sitemap.xml");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8");
+
+    const xml = await response.text();
+    expect(xml).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+    const paths = [...xml.matchAll(/<loc>https:\/\/shared\.numaworth\.com([^<]*)<\/loc>/g)].map((m) => m[1]);
+    expect(paths).toEqual([
+      "/", "/alternatives/splitwise/", "/free-tools/split-calculator/", "/changelog/", "/privacy", "/support", "/terms",
+    ]);
+    for (const path of paths) expect((await t.fetch(path)).status, path).toBe(200);
+  });
+
+  test("serves the pages beside the home page, with only the calculator running a script", async () => {
+    vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "https://shared.example.com/app");
+    const t = convexTest(schema, modules);
+    for (const path of ["/alternatives/splitwise/", "/free-tools/split-calculator/", "/changelog/"]) {
+      const response = await t.fetch(path);
+      const body = await response.text();
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(body).toContain(`<link rel="canonical" href="https://shared.numaworth.com${path}">`);
+      expect(body).toContain('href="mailto:support@example.com"');
+      expect(body).toContain('class="pill__go" href="https://shared.example.com/app/"');
+      expect(body).not.toContain("{{");
+      expect(body).not.toContain("<!--");
+      expect(body).not.toContain("\u2014");
+      expect(body.match(/<script\b/gi)?.length ?? 0).toBe(path.startsWith("/free-tools/") ? 1 : 0);
+    }
+    const script = await t.fetch("/assets/split-calculator.js");
+    expect(script.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(await script.text()).toContain("Household split calculator");
+
+    vi.stubEnv("NUMA_SHARED_SUPPORT_EMAIL", "");
+    expect((await t.fetch("/changelog/")).status).toBe(503);
+  });
+
+  test("marks an invalid choice in the calculator as visibly as an invalid field", async () => {
+    const t = convexTest(schema, modules);
+    const body = await (await t.fetch("/free-tools/split-calculator/")).text();
+    const rule = body.match(/^([^{}\n]*aria-invalid="true"[^{}\n]*)\{([^}]*)\}/m);
+    expect(rule?.[1].split(",")).toEqual(['.calc input[aria-invalid="true"]', '.calc select[aria-invalid="true"]']);
+    expect(rule?.[2]).toContain("border-color:#A8321A");
+  });
+
+  test("documents one web route per line", async () => {
+    const path = "../docs/WEB.md?raw";
+    const doc = ((await import(/* @vite-ignore */ path)) as { default: string }).default;
+    expect(doc).not.toContain("\\n- ");
+    expect(doc).toMatch(/^- `GET \/sitemap\.xml`/m);
+  });
+
   test("keeps every other HTML route on the strict no-script CSP", async () => {
     const t = convexTest(schema, modules);
     const strict = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";

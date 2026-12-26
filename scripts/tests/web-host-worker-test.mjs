@@ -88,6 +88,23 @@ test("a feedback address adds its origin to the app connect-src", async () => {
   }
 });
 
+test("the sitemap and the public pages are served under the branded address, not 404", async () => {
+  for (const path of ["/sitemap.xml", "/alternatives/splitwise/", "/free-tools/split-calculator/", "/changelog/"]) {
+    const calls = capture();
+    const response = await worker.fetch(new Request(`https://shared.numaworth.com${path}`), env);
+    assert.equal(response.status, 200, path);
+    assert.equal(calls[0].url, `https://adept-camel-457.convex.site${path}`);
+  }
+  for (const path of ["/alternatives/splitwise", "/free-tools/split-calculator", "/changelog"]) {
+    const response = await worker.fetch(new Request(`https://shared.numaworth.com${path}?ref=x`), env);
+    assert.equal(response.status, 301, path);
+    assert.equal(response.headers.get("location"), `https://shared.numaworth.com${path}/?ref=x`);
+  }
+  for (const path of ["/alternatives/", "/changelog//", "/sitemap.xml.bak"]) {
+    assert.equal((await worker.fetch(new Request(`https://shared.numaworth.com${path}`), env)).status, 404, path);
+  }
+});
+
 test("other POSTs still redirect so rate limits see the caller", async () => {
   const calls = capture();
   const response = await worker.fetch(new Request("https://shared.numaworth.com/auth/refresh", { method: "POST", body: "{}" }), env);

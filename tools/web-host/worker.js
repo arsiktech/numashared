@@ -3,8 +3,9 @@
 //
 // - /app and below: the web app (an Expo web export, served as a single-page app). No other site
 //   may frame it (frame-ancestors 'none', X-Frame-Options DENY).
-// - GET pages (home, privacy, support, invite pages, Apple's app-site-association): fetched from the
-//   backend and served here, so the address stays shared.numaworth.com.
+// - GET pages (home, comparison, calculator, changelog, sitemap, privacy, support, terms, invite
+//   pages, Apple's app-site-association): fetched from the backend and served here, so the address
+//   stays shared.numaworth.com.
 // - Any other GET a person could open: a small "page not found" with a way back.
 // - The MCP server for AI agents (/mcp), its protected resource metadata, card sync
 //   (/card-sync/spends) and the Numa Pro balance read (/pro/balances): passed through to the
@@ -25,7 +26,9 @@ a{display:inline-block;padding:12px 0;margin-right:1.4rem;color:#1e2420;font-wei
 <body><main><h1>This page doesn’t exist</h1><p>The link may be old or mistyped.</p><a href="/">Numa Shared home</a><a href="/app/">Open the app</a></main></body></html>`;
 const PROXIED = [/^\/mcp(\/.*)?$/, /^\/\.well-known\/oauth-protected-resource(\/mcp)?$/, /^\/card-sync\/spends$/, /^\/pro\/balances$/];
 const PROXY_HEADERS = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'origin', 'access-control-request-method', 'access-control-request-headers'];
-const PAGES = [/^\/$/, /^\/assets\//, /^\/privacy$/, /^\/support$/, /^\/terms$/, /^\/join\/[^/]+$/, /^\/\.well-known\/apple-app-site-association$/];
+// Pages whose address ends in "/". "/changelog" is sent to "/changelog/".
+const FOLDER_PAGES = ['/alternatives/splitwise/', '/free-tools/split-calculator/', '/changelog/'];
+const PAGES = [/^\/$/, /^\/sitemap\.xml$/, /^\/(alternatives\/splitwise|free-tools\/split-calculator|changelog)\/$/, /^\/assets\//, /^\/privacy$/, /^\/support$/, /^\/terms$/, /^\/join\/[^/]+$/, /^\/\.well-known\/apple-app-site-association$/];
 
 // FEEDBACK_URL, when set, adds that origin to connect-src. Unset leaves the policy as it is.
 function feedbackOrigin(env) {
@@ -88,6 +91,7 @@ export default {
       out.delete('set-cookie');
       return new Response(upstream.body, { status: upstream.status, headers: out });
     }
+    if (FOLDER_PAGES.includes(`${url.pathname}/`)) return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
     // "/privacy/" is the same page as "/privacy".
     const bare = url.pathname.replace(/\/+$/, '');
     if (bare && bare !== url.pathname && PAGES.some((p) => p.test(bare))) return Response.redirect(`${url.origin}${bare}${url.search}`, 301);

@@ -1,4 +1,4 @@
-import { homeAssets, homeScript, homeTemplate } from "./homePage.generated";
+import { calculatorScript, homeAssets, homeScript, homeTemplate } from "./homePage.generated";
 
 export type AasaConfiguration = { appIdentifier: string };
 /**
@@ -204,13 +204,14 @@ function toggleBlocks(html: string, name: string, shown: boolean): string {
 export function marketingHTML(
   configuration: SupportPageConfiguration,
   links: Pick<InvitePageConfiguration, "appStoreURL" | "webAppURL">,
+  template: string = homeTemplate,
 ): string {
   // The home page is authored in web-home/ and generated into homePage.generated.ts
   // (npm run build:home). The support address, the web app's address and the App Store listing are
   // substituted at request time. <!--web--> and <!--appstore--> blocks show only when that link is
   // configured; <!--noweb--> and <!--noappstore--> only when it isn't.
   const { appStoreURL, webAppURL } = links;
-  return toggleBlocks(toggleBlocks(homeTemplate, "appstore", Boolean(appStoreURL)), "web", Boolean(webAppURL))
+  return toggleBlocks(toggleBlocks(template, "appstore", Boolean(appStoreURL)), "web", Boolean(webAppURL))
     .replaceAll("{{APP_STORE_URL}}", escapeHTML(appStoreURL ?? ""))
     .replaceAll("{{WEB_APP_URL}}", escapeHTML(webAppURL ?? ""))
     .replaceAll("{{SUPPORT_EMAIL}}", escapeHTML(configuration.supportEmail));
@@ -225,10 +226,11 @@ export function homeAsset(name: string): HomeAsset | null {
   const cached = homeAssetCache.get(name);
   if (cached) return cached;
   let asset: HomeAsset | null = null;
-  if (name === "home.js") {
+  const script = name === "home.js" ? homeScript : name === "split-calculator.js" ? calculatorScript : null;
+  if (script !== null) {
     asset = {
       type: "text/javascript; charset=utf-8",
-      body: new TextEncoder().encode(homeScript).buffer as ArrayBuffer,
+      body: new TextEncoder().encode(script).buffer as ArrayBuffer,
     };
   } else if (Object.prototype.hasOwnProperty.call(homeAssets, name)) {
     const stored = homeAssets[name];
