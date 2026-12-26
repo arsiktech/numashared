@@ -42,7 +42,7 @@
 .calc label{display:flex;flex-direction:column;gap:var(--s1);font-size:.8125rem;font-weight:650;color:var(--ink2);min-width:0}
 .calc input,.calc select{width:100%;min-width:0;min-height:44px;padding:0 var(--s3);border:1px solid #8a8d84;border-radius:var(--r1);background:#fff;color:var(--ink);font:inherit;font-size:1rem}
 .calc input:focus-visible,.calc select:focus-visible,.calc button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.calc input[aria-invalid="true"]{border-color:#A8321A;border-width:2px}
+.calc input[aria-invalid="true"],.calc select[aria-invalid="true"]{border-color:#A8321A;border-width:2px}
 .calc__row{display:grid;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line);align-items:end}
 .calc__row--person{grid-template-columns:minmax(0,1fr) 6rem 44px}
 .calc__row--cost{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 44px}

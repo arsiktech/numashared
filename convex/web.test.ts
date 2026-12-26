@@ -226,6 +226,21 @@ describe("free-host web entry", () => {
     expect((await t.fetch("/changelog/")).status).toBe(503);
   });
 
+  test("marks an invalid choice in the calculator as visibly as an invalid field", async () => {
+    const t = convexTest(schema, modules);
+    const body = await (await t.fetch("/free-tools/split-calculator/")).text();
+    const rule = body.match(/^([^{}\n]*aria-invalid="true"[^{}\n]*)\{([^}]*)\}/m);
+    expect(rule?.[1].split(",")).toEqual(['.calc input[aria-invalid="true"]', '.calc select[aria-invalid="true"]']);
+    expect(rule?.[2]).toContain("border-color:#A8321A");
+  });
+
+  test("documents one web route per line", async () => {
+    const path = "../docs/WEB.md?raw";
+    const doc = ((await import(/* @vite-ignore */ path)) as { default: string }).default;
+    expect(doc).not.toContain("\\n- ");
+    expect(doc).toMatch(/^- `GET \/sitemap\.xml`/m);
+  });
+
   test("keeps every other HTML route on the strict no-script CSP", async () => {
     const t = convexTest(schema, modules);
     const strict = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";

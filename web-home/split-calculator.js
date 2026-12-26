@@ -119,11 +119,15 @@
     var costs = [];
     Array.prototype.forEach.call(costsBox.children, function (row) {
       var select = row.querySelector("[data-payer]");
-      var chosen = select.value;
-      if (select.options.length !== ids.length || ids.some(function (id, i) { return select.options[i].value !== id || select.options[i].text !== names[i]; })) {
-        select.replaceChildren.apply(select, ids.map(function (id, i) { return el("option", { value: id }, [names[i]]); }));
-        // A removed payer is never silently swapped for someone else: the row asks again.
-        select.value = chosen || ids[0] || "";
+      // Only a new row (no options yet) starts with the first person. A row whose payer was removed
+      // keeps an empty choice until someone picks: it is never given to anyone else.
+      var chosen = select.options.length ? select.value : ids[0];
+      if (ids.indexOf(chosen) < 0) chosen = "";
+      var wanted = ids.map(function (id, i) { return [id, names[i]]; });
+      if (!chosen) wanted.unshift(["", "Choose who paid"]);
+      if (select.options.length !== wanted.length || wanted.some(function (w, i) { return select.options[i].value !== w[0] || select.options[i].text !== w[1]; })) {
+        select.replaceChildren.apply(select, wanted.map(function (w) { return el("option", { value: w[0] }, [w[1]]); }));
+        select.value = chosen;
       }
       var input = row.querySelector("[data-amount]");
       var text = input.value.trim();
@@ -134,6 +138,14 @@
       select.setAttribute("aria-invalid", String(missing));
       if (missing) { problem = "Choose who paid each expense."; return; }
       if (cents > 0) costs.push({ payer: ids.indexOf(select.value), cents: cents });
+    });
+
+    // Two rows that read the same would give lines like "Alex pays Alex".
+    var keys = names.map(function (name) { return name.normalize("NFC").toLowerCase().replace(/\s+/g, " "); });
+    people.forEach(function (row, i) {
+      var taken = keys.indexOf(keys[i]) !== keys.lastIndexOf(keys[i]);
+      row.querySelector("[data-name]").setAttribute("aria-invalid", String(taken));
+      if (taken) problem = "Give each person or group a different name.";
     });
 
     if (people.length < 2) problem = "Add at least two people or groups.";
