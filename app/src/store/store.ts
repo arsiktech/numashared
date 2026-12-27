@@ -13,7 +13,7 @@ import { GROUP_COLORS, MAX_GROUPS } from '@/core/types';
 import { maxGroupSize } from '../sync/contract';
 import { newId, inviteCode, todayISO } from './ids';
 import { showToast } from './ui';
-import { rebasePending } from './tabs';
+import { currentCopy, rebasePending } from './tabs';
 import { isPersonReferenced, stamp } from '../sync/mapping';
 import { isSending } from '../sync/engine';
 
@@ -63,9 +63,10 @@ function emit() {
 }
 
 const web = typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined';
-let lastSaved: string | null = null;
+let lastSaved = { raw: null as string | null, state: initial };
 let writeQueue: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let dirty = false;
 const writeFailure = 'Couldn’t save on this device. Free up some space, then try again.';
 
 function readSnapshot(raw: string | null): State {
@@ -75,11 +76,12 @@ function readSnapshot(raw: string | null): State {
   return { ...initial, ...saved, recent: [] };
 }
 
-async function writeSnapshot({ recent: _recent, ...rest }: State) {
+async function writeSnapshot(snapshot: State) {
+  const { recent: _recent, ...rest } = snapshot;
   const data = JSON.stringify(rest);
   try {
     await AsyncStorage.setItem(STORAGE_KEY, data);
-    if (web) lastSaved = data;
+    if (web) lastSaved = { raw: data, state: snapshot };
   } catch {
     throw new SaveError(writeFailure);
   }
@@ -90,10 +92,10 @@ async function writeSnapshot({ recent: _recent, ...rest }: State) {
 // expense needs to be unioned into a remote snapshot (that would also resurrect an Undo).
 async function refreshFromStorage() {
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
-  if (raw === lastSaved) return;
+  if (raw === lastSaved.raw) return;
   const disk = readSnapshot(raw);
-  const saved = persistTimer === null ? disk : rebasePending(readSnapshot(lastSaved), state, disk);
-  lastSaved = raw;
+  const saved = dirty ? rebasePending(lastSaved.state, state, disk) : disk;
+  lastSaved = { raw, state: disk };
   const visible = (id: ID | null) => saved.households.some((h) => h.id === id);
   const activeId = visible(state.activeId) ? state.activeId : visible(saved.activeId) ? saved.activeId : saved.households[0]?.id ?? null;
   state = { ...saved, activeId, recent: state.recent };
@@ -110,36 +112,72 @@ function storageTask<T>(work: () => Promise<T>): Promise<T> {
     }
     return work();
   };
-  const task = writeQueue.then(() => web && window.navigator.locks
-    ? window.navigator.locks.request(STORAGE_KEY, run)
-    : run());
+  const task = writeQueue.then(async () => {
+    let started = false;
+    try {
+      const locks = web && window.navigator?.locks;
+      if (locks) return await locks.request(STORAGE_KEY, () => {
+        started = true;
+        return run();
+      });
+    } catch (error) {
+      // Restricted contexts can deny even reading locks. Only acquisition can fall
+      // back to the per-tab queue. A failing write must never execute a second time.
+      if (started) throw error;
+    }
+    return run();
+  });
   writeQueue = task.then(() => {}, () => {});
   return task;
 }
 
 export const refreshLocalState = () => storageTask(async () => {});
 
-export function flushPersistence() {
+function persisted() {
+  dirty = false;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+}
+
+async function persistState() {
+  const snapshot = state;
+  await writeSnapshot(snapshot);
+  if (state === snapshot) persisted();
+}
+
+export const flushPersistence = () => storageTask(persistState);
+
+/** Stage against the latest ledger before changing any legacy ids. Release the lock
+ * before the network promotion, but only after another tab can see the new ids. */
+export function persistSyncSetup(stage: () => ID) {
   return storageTask(async () => {
-    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-    await writeSnapshot(state);
+    const id = stage();
+    await persistState();
+    return id;
   });
 }
 
 /** Background changes (preferences, sync, seen marks) are batched; a failure is still shown. */
-function schedulePersist() {
+function schedulePersist(retry = false) {
   if (!hydrated) return;
+  dirty = true;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    flushPersistence().catch(() => showToast(writeFailure));
-  }, 150);
+    persistTimer = null;
+    flushPersistence().catch(() => {
+      showToast(writeFailure);
+      if (!retry && dirty && !persistTimer) schedulePersist(true);
+    });
+  }, retry ? 1000 : 150);
 }
 
 export async function hydrate(): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    state = readSnapshot(raw);
-    if (web) lastSaved = raw;
+    // Remember even unreadable bytes so the next write can replace them. If another
+    // tab repairs storage first, rebase local changes against the empty starting state.
+    try { state = readSnapshot(raw); } catch { state = initial; }
+    if (web) lastSaved = { raw, state };
   } catch {
     // A broken saved state must never block the app; start empty.
   }
@@ -326,13 +364,22 @@ export function removeHousehold(id: ID) {
  * The currency is fixed once the first financial record exists, and once the household is shared
  * (the server fixed it when the household moved there).
  */
-export const currencyLocked = (h: Household) => h.events.length > 0 || !!h.sync;
+export const currencyLocked = (h: Household) => hasFinancialHistory(h) || !!h.sync;
 
 export function setCurrency(id: ID, currency: string) {
   updateHousehold(id, (h) => (currencyLocked(h) ? h : { ...h, currency }));
 }
 
-export function hasFinancialHistory(h: Household) { return h.events.length > 0; }
+// Only one ledger write runs at a time. Setup guards must see its references while
+// storage is pending, even though subscribers and the Undo lane cannot see the event yet.
+let writing: Household | undefined;
+function pendingLedger(h: Household) {
+  return writing?.id === h.id && writing.youId === h.youId ? writing : undefined;
+}
+
+export function hasFinancialHistory(h: Household) {
+  return h.events.length > 0 || !!pendingLedger(h)?.events.length;
+}
 
 /** Regroup people. Allowed only before the first financial record (core contract). */
 export function setGroups(id: ID, groups: { memberIds: ID[] }[]) {
@@ -370,6 +417,8 @@ export function regroup(h: Household, groups: { memberIds: ID[] }[]): Household 
 export function canRemovePerson(h: Household, personId: ID): boolean {
   const p = h.people.find((x) => x.id === personId);
   if (!p || p.id === h.youId || p.joined || isPersonReferenced(h, personId)) return false;
+  const pending = pendingLedger(h);
+  if (pending && isPersonReferenced(pending, personId)) return false;
   const group = h.groups.find((g) => g.id === p.groupId);
   // Leaving a shared group changes that group, which is only allowed before any money.
   return !(group && group.memberIds.length > 1 && hasFinancialHistory(h));
@@ -429,16 +478,24 @@ export const FROZEN_HISTORY_MESSAGE = 'This household is read-only. You can stil
 async function commitEvents(h: Household, change: (events: LedgerEvent[]) => LedgerEvent[]) {
   const next = { ...h, events: change(h.events) };
   ledgerCache.set(next, reduce(next));
-  const update = (x: Household) => {
-    if (x === h) return next;
-    if (x.id !== h.id || x.youId !== h.youId || ownerOf(x) !== ownerOf(h)) return x;
-    return { ...x, events: change(x.events) };
-  };
   const previous = state;
-  const saved = { ...state, households: state.households.map(update) };
-  await writeSnapshot(saved);
-  if (state === previous && persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-  state = state === previous ? saved : {
+  const saved = { ...state, households: state.households.map((x) => x === h ? next : x) };
+  writing = next;
+  try { await writeSnapshot(saved); } finally { writing = undefined; }
+  if (state === previous) {
+    state = saved;
+    persisted();
+    return;
+  }
+  const target = currentCopy(h, previous, state);
+  const update = (x: Household) => {
+    if (x !== target) return x;
+    if (x === h) return next;
+    const updated = { ...x, currency: h.currency, events: change(x.events) };
+    ledgerCache.set(updated, reduce(updated));
+    return updated;
+  };
+  state = {
     ...state,
     households: state.households.map(update),
     parked: state.parked && Object.fromEntries(Object.entries(state.parked).map(([id, list]) => [id, list.map(update)])),
@@ -454,7 +511,7 @@ function append(opened: Household, event: LedgerEvent, label: string): Promise<I
     if (opened.sync?.accountId && ownerOf(h) !== ownerOf(opened)) throw new SaveError('Account changed.');
     const stamped = stamp({ ...event, at: Date.now() });
     await commitEvents(h, (events) => [...events, stamped]);
-    if (state.households.some((x) => x.id === householdId && x.youId === h.youId)) {
+    if (state.households.some((x) => x.id === householdId && x.youId === h.youId && x.events.some((e) => e.id === event.id))) {
       state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: stamped.at, label }] };
     }
     notify();

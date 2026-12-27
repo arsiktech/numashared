@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 import type { Household, ID } from '../core/types';
 import { ALL_ON, type AgentPermission, type AgentPermissions } from '../features/agents/permissions';
-import { claimParked, flushPersistence, forgetAccount, getState, putHousehold, refreshLocalState, removeHousehold, showAccount, switchHousehold } from '../store/store';
+import { claimParked, flushPersistence, forgetAccount, getState, persistSyncSetup, putHousehold, refreshLocalState, removeHousehold, showAccount, switchHousehold } from '../store/store';
 import { previewDeletion, runDeletion, type DeletionDeps, type DeletionPreview } from './accountDeletion';
 import { accessToken, currentSession, forgetSession, loadSession, post, readDeletion, writeDeletion, signInWithApple, signInWithGoogle, signOutSession, subscribeSession } from './auth';
 import { CONVEX_URL, PUBLIC_SITE_URL, SITE_URL } from './config';
@@ -275,10 +275,16 @@ export async function signIn(provider: 'apple' | 'google' = 'apple', webIdToken?
 
 /** Moves a household that lives only on this device to the server (you become its owner). */
 export async function turnOnSync(householdId: ID): Promise<ID> {
-  if (!currentSession()) throw new NeedsSignIn();
+  const accountId = currentSession()?.accountId;
+  if (!accountId) throw new NeedsSignIn();
   connect();
-  const id = stageSync(access, householdId);
-  switchHousehold(id);
+  const id = await persistSyncSetup(() => {
+    if (currentSession()?.accountId !== accountId) throw new NeedsSignIn();
+    const staged = stageSync(access, householdId);
+    switchHousehold(staged);
+    return staged;
+  });
+  if (currentSession()?.accountId !== accountId) throw new NeedsSignIn();
   await within(promote(backend, access, id));
   void requestSync();
   return id;

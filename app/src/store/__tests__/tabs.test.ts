@@ -30,3 +30,14 @@ test('a stale tab cannot overwrite another account’s expenses for the same hou
   expect(merged.households).toEqual([current]);
   expect(merged.parked?.a).toEqual(pending.households);
 });
+
+test('a pending sync setup with replacement ids cannot delete a newer local ledger', () => {
+  const h = household();
+  const staged: Household = {
+    ...h, id: 'promoted', youId: 'owner',
+    sync: { role: 'owner', schema: 2, lastSeq: 0, lastTextRev: 0, accountId: 'a' },
+  };
+  const event = add('other-tab', expense('ari', 5000));
+  const merged = rebasePending(state(h), state(staged), state({ ...h, events: [event] }));
+  expect(merged.households.flatMap((x) => x.events)).toEqual([event]);
+});
