@@ -26,6 +26,8 @@ export interface Backend {
 }
 
 export interface Access {
+  /** Wait for local writes and pick up an Undo from another tab before dispatch. */
+  beforeDispatch?(): Promise<void>;
   get(id: ID): Household | undefined;
   /** Replaces the household with the same id, or adds it. */
   put(h: Household): void;
@@ -349,6 +351,10 @@ export async function flush(backend: Backend, access: Access, householdId: ID, n
     const next = h.events.find((e) => e.seq === undefined);
     if (!next) return 'done';
     if (now() - next.at < SEND_DELAY_MS) return 'waiting';
+    if (access.beforeDispatch) {
+      await access.beforeDispatch();
+      if (access.get(householdId) !== h) continue;
+    }
     // Anything still waiting to send was recorded on this phone, so it is ours. Sheet imports made
     // before this rule named each payer as the recorder, which the server refuses.
     const own = next.by === h.youId ? next : { ...next, by: h.youId };

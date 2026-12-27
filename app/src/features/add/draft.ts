@@ -1,6 +1,6 @@
 // Pure helpers for the Add and Repay sheets: dates, suggestions, the split draft and the
 // "After this" preview. No React here, so the rules stay easy to read and test.
-import { allocateEqual, categoryLabel, formatMoney, isPlural, reduce, shares, standing } from '@/core';
+import { allocateEqual, applyKey, categoryLabel, currencyDigits, formatMoney, isPlural, parseInput, reduce, shares, standing, type Key } from '@/core';
 import type { Category, Cents, ExpenseContent, Group, Household, ID, Ledger, LedgerEvent, Split } from '@/core/types';
 import { isoToDate, todayISO } from '@/store/ids';
 import { nameOf } from '../hooks';
@@ -164,6 +164,25 @@ export function withExactShare(h: Household, d: SplitDraft, amount: Cents, group
   for (const id of others) rest[id] = current[id] ?? 0;
   const spread = others.length ? scaleShares(rest, amount - v, others) : {};
   return { ...d, custom: { ...spread, [groupId]: others.length ? v : amount }, customFor: amount };
+}
+
+export type ShareEditor = { id: ID; input: string; before: SplitDraft; problem?: string };
+
+/** Every digit starts from the same weights. Erasing all digits restores the split on entry,
+ * including its original exclusions, instead of leaving the last partial amount payable. */
+export function editShare(h: Household, amount: Cents, editor: ShareEditor, key: Key): { editor: ShareEditor; split: SplitDraft } {
+  const { id, before } = editor;
+  const input = applyKey(editor.input, key, h.currency);
+  const value = parseInput(input, h.currency) ?? 0;
+  let problem: string | undefined;
+  if (value > amount) problem = `Enter ${formatMoney(amount, h.currency)} or less.`;
+  else if (input === editor.input && key !== 'back' && !(input === '0' && key === '0')) {
+    const digits = currencyDigits(h.currency);
+    problem = digits ? `Use up to ${digits} decimal places.` : 'Use a whole amount.';
+  }
+  if (problem) return { editor: { ...editor, problem }, split: before };
+  const split = input === '' ? before : withExactShare(h, before, amount, id, value);
+  return { editor: { id, input, before }, split };
 }
 
 /** "30 / 70" for two or three groups; empty for more. */

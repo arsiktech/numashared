@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 import type { Household, ID } from '../core/types';
 import { ALL_ON, type AgentPermission, type AgentPermissions } from '../features/agents/permissions';
-import { claimParked, flushPersistence, forgetAccount, getState, putHousehold, removeHousehold, showAccount, switchHousehold } from '../store/store';
+import { claimParked, flushPersistence, forgetAccount, getState, putHousehold, refreshLocalState, removeHousehold, showAccount, switchHousehold } from '../store/store';
 import { previewDeletion, runDeletion, type DeletionDeps, type DeletionPreview } from './accountDeletion';
 import { accessToken, currentSession, forgetSession, loadSession, post, readDeletion, writeDeletion, signInWithApple, signInWithGoogle, signOutSession, subscribeSession } from './auth';
 import { CONVEX_URL, PUBLIC_SITE_URL, SITE_URL } from './config';
@@ -70,6 +70,7 @@ const backend: Backend = {
 };
 
 const access: Access = {
+  beforeDispatch: () => refreshLocalState(),
   get: (id) => getState().households.find((h) => h.id === id),
   // Every shared copy records the account it belongs to (see showAccount).
   put: (h) => {

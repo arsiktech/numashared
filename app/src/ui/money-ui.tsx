@@ -88,18 +88,21 @@ export function SplitBar({ segments, currency, onShares, onToggle, onExact, focu
   onToggle?: (groupId: ID) => void; onExact?: (groupId: ID) => void; focusId?: ID | null; height?: number; showKnobs?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { c } = useTheme();
+  const { c, fontScale } = useTheme();
   const [width, setWidth] = useState(0);
   const active = segments.filter((sg) => !sg.out);
-  // Every segment keeps a readable minimum width; active ones share the rest by amount.
-  // (A fixed relative weight for left-out segments would be compared with cents and vanish.)
   const gap = 3;
   const usable = Math.max(0, width - gap * (segments.length - 1));
-  const minFor = (sg: SplitSegment) => Math.min(sg.out ? 52 : 74, usable / Math.max(segments.length, 1));
-  const mins = segments.map(minFor);
-  const spare = Math.max(0, usable - mins.reduce((a, m) => a + m, 0));
+  // If labels would compete for space, separate them from the draggable strip. They
+  // wrap independently, so a tiny share or a long name never hides the exact amount.
+  const longestAmount = Math.max(0, ...segments.map((sg) => formatMoney(sg.share, currency).length));
+  const labelWidth = Math.max(104, 24 + longestAmount * 10) * Math.min(fontScale, TEXT_CAP.label);
+  const columns = Math.max(1, Math.min(segments.length === 4 ? 2 : 3, Math.floor((width + 6) / (labelWidth + 6))));
+  const grid = width > 0 && segments.length > columns;
+  const minimum = Math.min(grid ? 44 : labelWidth, usable / Math.max(segments.length, 1));
+  const spare = Math.max(0, usable - minimum * segments.length);
   const total = active.reduce((a, sg) => a + Math.max(sg.share, 0), 0);
-  const widths = segments.map((sg, i) => mins[i] + (sg.out ? 0 : total > 0 ? (spare * Math.max(sg.share, 0)) / total : spare / Math.max(active.length, 1)));
+  const widths = segments.map((sg) => minimum + (sg.out ? 0 : total > 0 ? (spare * Math.max(sg.share, 0)) / total : spare / Math.max(active.length, 1)));
   const pxPerCentFor = (a: number, b: number) => (total > 0 ? spare / total : 0) || ((widths[a] + widths[b]) / Math.max(1, segments[a].share + segments[b].share));
 
   // Knob positions between consecutive active segments.
@@ -111,35 +114,49 @@ export function SplitBar({ segments, currency, onShares, onToggle, onExact, focu
     if (next && !sg.out && !next.out) knobs.push({ left: x + gap / 2 + gap * i, a: sg, b: next });
   });
 
+  const labels = segments.map((sg, i) => {
+    const focused = focusId === sg.groupId;
+    const hint = focusId ? 'Tap to type the exact share' : 'Tap to leave out, hold to type exactly';
+    const value = formatMoney(sg.share, currency);
+    return (
+      <Press key={sg.groupId} noScale onPress={() => onToggle?.(sg.groupId)} onLongPress={() => onExact?.(sg.groupId)}
+        accessibilityState={{ selected: focused }}
+        accessibilityLabel={sg.out ? `${sg.name}, left out. Tap to add back` : `${sg.name}, ${value}. ${hint}`}
+        style={{ width: grid ? Math.floor((width - 6 * (columns - 1)) / columns) : widths[i] || undefined,
+          flexGrow: width ? 0 : 1, minHeight: grid ? 48 : height, borderRadius: 10, backgroundColor: sg.tone.band,
+          opacity: sg.out ? 0.55 : 1, paddingHorizontal: 8, paddingVertical: 4, justifyContent: 'center',
+          borderWidth: 2, borderColor: focused ? c.ink : 'transparent' }}>
+        <T maxFontSizeMultiplier={TEXT_CAP.label} style={{ fontFamily: fonts.semibold, fontSize: 13, color: sg.tone.ink }}>{sg.name}</T>
+        <T maxFontSizeMultiplier={TEXT_CAP.label} style={{ fontFamily: fonts.bold, fontSize: 16, color: sg.tone.ink, fontVariant: ['tabular-nums'] }}>
+          {sg.out ? 'out' : value}
+        </T>
+      </Press>
+    );
+  });
+  const draggable = showKnobs && onShares && width > 0 && knobs.length > 0;
   return (
-    <View style={[{ height, flexDirection: 'row', gap }, style]} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
+    <View style={style} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
       accessibilityLabel={`Split: ${active.map((sg) => `${sg.name} ${formatMoney(sg.share, currency)}`).join(', ')}`}>
-      {segments.map((sg, i) => (
-        <Press key={sg.groupId} noScale onPress={() => onToggle?.(sg.groupId)} onLongPress={() => onExact?.(sg.groupId)}
-          accessibilityLabel={sg.out ? `${sg.name}, left out. Tap to add back` : `${sg.name}, ${formatMoney(sg.share, currency)}. Tap to leave out, hold to type exactly`}
-          style={{ width: widths[i] || undefined, flexGrow: width ? 0 : 1, height, borderRadius: 10, backgroundColor: sg.tone.band, opacity: sg.out ? 0.4 : 1,
-            paddingHorizontal: 10, justifyContent: 'center', overflow: 'hidden',
-            borderWidth: focusId === sg.groupId ? 3 : 0, borderColor: c.ink }}>
-          <T numberOfLines={1} maxFontSizeMultiplier={TEXT_CAP.label} style={{ fontFamily: fonts.semibold, fontSize: 13, color: sg.tone.ink }}>{sg.name}</T>
-          <T numberOfLines={1} maxFontSizeMultiplier={TEXT_CAP.label} style={{ fontFamily: fonts.bold, fontSize: 16, color: sg.tone.ink, fontVariant: ['tabular-nums'] }}>
-            {sg.out ? 'out' : formatMoney(sg.share, currency)}
-          </T>
-        </Press>
-      ))}
-      {showKnobs && onShares && width > 0
-        ? knobs.map((k) => (
-          <Knob key={`${k.a.groupId}-${k.b.groupId}`} left={k.left} height={height} pxPerCent={pxPerCentFor(segments.indexOf(k.a), segments.indexOf(k.b))}
-            pair={[k.a.share, k.b.share]} onMove={(aShare) => {
-              const sum = k.a.share + k.b.share;
-              const nextA = Math.max(0, Math.min(sum, aShare));
-              const shares: Record<ID, Cents> = {};
-              for (const sg of active) shares[sg.groupId] = sg.share;
-              shares[k.a.groupId] = nextA;
-              shares[k.b.groupId] = sum - nextA;
-              onShares(shares);
-            }} />
-        ))
-        : null}
+      {grid ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{labels}</View> : null}
+      {!grid || draggable ? (
+        <View style={{ flexDirection: 'row', gap, minHeight: grid ? 32 : height, alignItems: grid ? 'center' : 'stretch' }}>
+          {grid ? segments.map((sg, i) => (
+            <View key={sg.groupId} style={{ width: widths[i], height: 12, borderRadius: 6, backgroundColor: sg.tone.band, opacity: sg.out ? 0.4 : 1 }} />
+          )) : labels}
+          {draggable ? knobs.map((k) => (
+            <Knob key={`${k.a.groupId}-${k.b.groupId}`} left={k.left} height={grid ? 32 : height} pxPerCent={pxPerCentFor(segments.indexOf(k.a), segments.indexOf(k.b))}
+              pair={[k.a.share, k.b.share]} onMove={(aShare) => {
+                const sum = k.a.share + k.b.share;
+                const nextA = Math.max(0, Math.min(sum, aShare));
+                const shares: Record<ID, Cents> = {};
+                for (const sg of active) shares[sg.groupId] = sg.share;
+                shares[k.a.groupId] = nextA;
+                shares[k.b.groupId] = sum - nextA;
+                onShares(shares);
+              }} />
+          )) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -171,7 +188,7 @@ function Knob({ left, height, pxPerCent, pair, onMove }: { left: number; height:
     <View {...responder.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Split handle"
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => onMove(pair[0] + (e.nativeEvent.actionName === 'increment' ? 100 : -100))}
-      style={{ position: 'absolute', left: left - 15, top: -6, width: 30, height: height + 12, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ position: 'absolute', left: left - 22, top: -6, width: 44, height: height + 12, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 6, height: height - 10, borderRadius: 3, backgroundColor: c.ink, borderWidth: 0, shadowColor: c.bg, shadowOpacity: 1, shadowRadius: 0, shadowOffset: { width: 0, height: 0 } }} />
     </View>
   );
