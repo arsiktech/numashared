@@ -39,17 +39,30 @@ export type State = {
   parked?: Record<string, Household[]>;
 };
 
-type PersistedState = Omit<State, 'recent'>;
+type PersistedState = Omit<State, 'recent'> & {
+  /** Tombstones for recently undone local event ids so stale sync snapshots can never resurrect them. */
+  undone?: Record<ID, number>;
+};
+
+type DiskRead =
+  | { status: 'absent'; state: PersistedState }
+  | { status: 'ok'; state: PersistedState }
+  | { status: 'unreadable'; reason: 'io' | 'corrupt'; error?: unknown };
 
 type OpResult = { next: PersistedState; changed: boolean };
+type OpOptions = { setsActive?: boolean; retainOnFailure?: boolean; alwaysEnqueue?: boolean };
 type SyncOp = {
   readonly id: number;
   readonly setsActive?: boolean;
+  readonly retainOnFailure?: boolean;
+  readonly alwaysEnqueue?: boolean;
   apply(base: PersistedState): OpResult;
 };
 
 const STORAGE_KEY = 'numa-shared/state/v1';
 const STORAGE_FAILURE_MESSAGE = 'Couldn’t save on this phone. Free up some space, then try again.';
+const UNDONE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_UNDONE_TOMBSTONES = 200;
 
 const initialPersisted: PersistedState = {
   version: 1,
@@ -79,18 +92,40 @@ function notify() {
 
 function toPersisted(s: State): PersistedState {
   const { recent: _recent, ...rest } = s;
-  return rest;
+  return committed.undone ? { ...rest, undone: committed.undone } : rest;
 }
 
 function serialize(p: PersistedState): string {
   return JSON.stringify(p);
 }
 
-function parsePersisted(raw: string | null): PersistedState | null {
-  if (!raw) return null;
+function parseUndone(raw: unknown): Record<ID, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<ID, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+function recordUndone(existing: Record<ID, number> | undefined, eventId: ID, now: number): Record<ID, number> {
+  const entries = Object.entries(existing ?? {})
+    .filter(([id, at]) => id !== eventId && now - at < UNDONE_TTL_MS)
+    .sort((a, b) => a[1] - b[1]);
+  entries.push([eventId, now]);
+  const kept = entries.length > MAX_UNDONE_TOMBSTONES ? entries.slice(-MAX_UNDONE_TOMBSTONES) : entries;
+  return Object.fromEntries(kept);
+}
+
+function parsePersisted(raw: string): PersistedState | null {
   try {
-    const saved = JSON.parse(raw) as Partial<PersistedState>;
-    if (saved.version !== 1 || !Array.isArray(saved.households)) return null;
+    const saved = JSON.parse(raw) as Partial<PersistedState> | null;
+    if (!saved || typeof saved !== 'object' || saved.version !== 1 || !Array.isArray(saved.households)) return null;
+    const undone = parseUndone(saved.undone);
     return {
       version: 1,
       households: saved.households,
@@ -98,29 +133,44 @@ function parsePersisted(raw: string | null): PersistedState | null {
       prefs: { ...initialPersisted.prefs, ...(saved.prefs ?? {}) },
       locked: !!saved.locked,
       ...(saved.parked ? { parked: saved.parked } : {}),
+      ...(undone ? { undone } : {}),
     };
   } catch {
     return null;
   }
 }
 
-async function readDisk(): Promise<PersistedState> {
+async function readDisk(): Promise<DiskRead> {
+  let raw: string | null;
   try {
-    return parsePersisted(await AsyncStorage.getItem(STORAGE_KEY)) ?? initialPersisted;
-  } catch {
-    // A broken saved state must never block the app; fall back to empty.
-    return initialPersisted;
+    raw = await AsyncStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    return { status: 'unreadable', reason: 'io', error };
   }
+  if (raw === null || raw === undefined) {
+    return { status: 'absent', state: initialPersisted };
+  }
+  const parsed = parsePersisted(raw);
+  if (!parsed) {
+    return { status: 'unreadable', reason: 'corrupt' };
+  }
+  return { status: 'ok', state: parsed };
 }
 
-function makeOp(apply: (base: PersistedState) => OpResult, setsActive = false): SyncOp {
-  return { id: opSeq++, setsActive, apply };
+function makeOp(apply: (base: PersistedState) => OpResult, opts: OpOptions = {}): SyncOp {
+  return { id: opSeq++, ...opts, apply };
 }
 
 function dropOps(batch: readonly SyncOp[]) {
   if (!batch.length) return;
   const ids = new Set(batch.map((o) => o.id));
   pendingOps = pendingOps.filter((o) => !ids.has(o.id));
+}
+
+function dropFailedBatch(batch: readonly SyncOp[]) {
+  if (!batch.length) return;
+  const dropIds = new Set(batch.filter((o) => !o.retainOnFailure).map((o) => o.id));
+  if (dropIds.size > 0) pendingOps = pendingOps.filter((o) => !dropIds.has(o.id));
 }
 
 function clearDrainTimer() {
@@ -169,7 +219,8 @@ function projectState(
         : (visible.households[0]?.id ?? null);
   const validIds = new Set(visible.households.map((h) => h.id));
   const recent = currentRecent.filter((r) => validIds.has(r.householdId));
-  return { ...visible, activeId, recent };
+  const { undone: _undone, ...visibleState } = visible;
+  return { ...visibleState, activeId, recent };
 }
 
 function scheduleDrain() {
@@ -182,7 +233,8 @@ function scheduleDrain() {
 
 /**
  * Drains queued synchronous-API mutations as one serialized Read-Modify-Write inside the storage lock.
- * On storage write failure, rolls back both storage and memory cleanly so nothing unpersisted leaks.
+ * Fails closed without overwriting unreadable/corrupt storage, rolls back failed ordinary writes,
+ * and retains durable cleanup ops (e.g. account purge during sign-out) across failed writes for retry.
  */
 async function drainPending(rethrow: boolean): Promise<void> {
   clearDrainTimer();
@@ -192,7 +244,15 @@ async function drainPending(rethrow: boolean): Promise<void> {
   await withStorageLock(async () => {
     const batch = pendingOps.slice();
     if (!batch.length) return;
-    const freshDisk = await readDisk();
+    const disk = await readDisk();
+    if (disk.status === 'unreadable') {
+      dropFailedBatch(batch);
+      state = projectState(committed, pendingOps, state.activeId, state.recent, true);
+      shouldNotify = true;
+      writeError = new SaveError(STORAGE_FAILURE_MESSAGE);
+      return;
+    }
+    const freshDisk = disk.state;
     const applied = applyOps(freshDisk, batch);
     if (!applied.changed) {
       dropOps(batch);
@@ -205,8 +265,8 @@ async function drainPending(rethrow: boolean): Promise<void> {
     try {
       await AsyncStorage.setItem(STORAGE_KEY, serialize(applied.next));
     } catch (err) {
-      // Roll back the failed batch from memory so no unpersisted mutation leaks.
-      dropOps(batch);
+      // Roll back non-retained writes so unpersisted edits never leak; retain cleanup ops for retry.
+      dropFailedBatch(batch);
       committed = freshDisk;
       state = projectState(committed, pendingOps, state.activeId, state.recent, true);
       shouldNotify = true;
@@ -234,12 +294,14 @@ export function flushPersistence(): Promise<void> {
 
 function enqueueOp(op: SyncOp): boolean {
   const res = op.apply(toPersisted(state));
-  if (!res.changed) return false;
+  if (!res.changed && !op.alwaysEnqueue) return false;
   if (!hydrated) {
-    committed = res.next;
-    state = projectState(committed, [], state.activeId, state.recent, !op.setsActive);
-    notify();
-    return true;
+    if (res.changed) {
+      committed = res.next;
+      state = projectState(committed, [], state.activeId, state.recent, !op.setsActive);
+      notify();
+    }
+    return res.changed;
   }
   pendingOps.push(op);
   state = projectState(committed, pendingOps, state.activeId, state.recent, !op.setsActive);
@@ -252,7 +314,15 @@ export async function hydrate(): Promise<void> {
   clearDrainTimer();
   pendingOps = [];
   await withStorageLock(async () => {
-    const freshDisk = await readDisk();
+    const disk = await readDisk();
+    if (disk.status === 'unreadable') {
+      // Never block app launch or overwrite unreadable/corrupt storage.
+      committed = initialPersisted;
+      state = projectState(initialPersisted, [], null, [], false);
+      hydrated = true;
+      return;
+    }
+    const freshDisk = disk.state;
     const partitioned = partitionByAccount(freshDisk, account);
     let nextCommitted = partitioned.next;
     if (partitioned.changed) {
@@ -275,7 +345,9 @@ export async function refreshFromStorage(): Promise<void> {
   if (!hydrated) return;
   let shouldNotify = false;
   await withStorageLock(async () => {
-    const freshDisk = await readDisk();
+    const disk = await readDisk();
+    if (disk.status === 'unreadable') return;
+    const freshDisk = disk.state;
     const nextState = projectState(freshDisk, pendingOps, state.activeId, state.recent, true);
     const same = serialize(freshDisk) === serialize(committed)
       && JSON.stringify(nextState) === JSON.stringify(state);
@@ -310,17 +382,30 @@ function partitionByAccount(base: PersistedState, acct: string | null | undefine
   const visible: Household[] = [];
   const pool = [...base.households, ...(acct ? parked[acct] ?? [] : [])];
   if (acct) delete parked[acct];
-  const seenIds = new Set<ID>();
+  const seenKeys = new Set<string>();
   for (const h of pool) {
-    if (seenIds.has(h.id)) continue;
-    seenIds.add(h.id);
-    if (!h.sync) { visible.push(h); continue; }
+    if (!h.sync) {
+      const key = `local:${h.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      visible.push(h);
+      continue;
+    }
     // A copy from before households recorded their account, shown under the session that was
     // already signed in, is that account's.
     const owner: string = ownerOf(h) === UNKNOWN_ACCOUNT && acct && base.households.includes(h) ? acct : ownerOf(h);
+    // Deduplicate per (owner, householdId) so two accounts sharing the same household id never clobber each other.
+    const key = `shared:${owner}:${h.id}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
     const kept = owner === h.sync.accountId ? h : { ...h, sync: { ...h.sync, accountId: owner === UNKNOWN_ACCOUNT ? undefined : owner } };
-    if (owner === acct) visible.push(kept);
-    else (parked[owner] ??= []).push(kept);
+    if (owner === acct) {
+      visible.push(kept);
+    } else {
+      const list = (parked[owner] ?? []).filter((x) => x.id !== kept.id);
+      list.push(kept);
+      parked[owner] = list;
+    }
   }
   const prevParked = base.parked ?? {};
   const parkedKeys = Object.keys(parked);
@@ -358,7 +443,7 @@ export function forgetAccount(accountId: string) {
     if (!hadParked && rest.length === base.households.length) return { next: base, changed: false };
     const activeId = rest.some((h) => h.id === base.activeId) ? base.activeId : (rest[0]?.id ?? null);
     return { next: { ...base, parked, households: rest, activeId }, changed: true };
-  }));
+  }, { retainOnFailure: true, alwaysEnqueue: true }));
 }
 
 /** For the sync runtime: legacy copies the server confirms as this account's come back into view. */
@@ -431,6 +516,82 @@ function mergeSeen(existing: Household['seen'], incoming: Household['seen'], eve
   return merged;
 }
 
+function mergePutHousehold(
+  existing: Household | undefined,
+  incoming: Household,
+  undone: Readonly<Record<ID, number>> | undefined,
+): Household {
+  const isUndone = (e: LedgerEvent) => e.seq === undefined && !!undone?.[e.id];
+  if (!existing) {
+    const events = incoming.events.filter((e) => !isUndone(e));
+    return events.length === incoming.events.length ? incoming : { ...incoming, events };
+  }
+  const bothSynced = !!existing.sync && !!incoming.sync;
+  const rejectedIds = new Set((incoming.sync?.rejected ?? []).map((r) => r.eventId));
+
+  let events: LedgerEvent[];
+  if (bothSynced) {
+    const confirmedById = new Map<ID, LedgerEvent>();
+    for (const e of existing.events) {
+      if (e.seq !== undefined) confirmedById.set(e.id, e);
+    }
+    for (const e of incoming.events) {
+      if (e.seq === undefined) continue;
+      const prev = confirmedById.get(e.id);
+      if (!prev || incoming.sync!.lastTextRev >= existing.sync!.lastTextRev) {
+        confirmedById.set(e.id, e);
+      }
+    }
+    const confirmed = [...confirmedById.values()].sort((a, b) => a.seq! - b.seq!);
+    const incomingUnsentById = new Map<ID, LedgerEvent>();
+    for (const e of incoming.events) {
+      if (e.seq === undefined && !isUndone(e)) incomingUnsentById.set(e.id, e);
+    }
+    // Preserve fresh disk unsent events (unless now confirmed, rejected, or undone), and never
+    // resurrect unsent events that were undone/removed from fresh disk.
+    const unsent: LedgerEvent[] = [];
+    for (const e of existing.events) {
+      if (e.seq !== undefined) continue;
+      if (confirmedById.has(e.id) || rejectedIds.has(e.id) || isUndone(e)) continue;
+      unsent.push(incomingUnsentById.get(e.id) ?? e);
+    }
+    events = [...confirmed, ...unsent];
+  } else {
+    const incomingIds = new Set(incoming.events.map((e) => e.id));
+    const filteredIncoming = incoming.events.filter((e) => !isUndone(e));
+    const extraLocal = incoming.sync && !existing.sync
+      ? existing.events.filter((e) => e.seq === undefined && !incomingIds.has(e.id) && !rejectedIds.has(e.id) && !isUndone(e))
+      : [];
+    events = [...filteredIncoming, ...extraLocal];
+  }
+
+  let sync = incoming.sync;
+  if (sync && existing.sync) {
+    // Archived/frozen protection is monotonic: a stale sync snapshot must never clear frozen.
+    const frozen = existing.sync.frozen === true ? true : sync.frozen;
+    const lastSeq = Math.max(existing.sync.lastSeq, sync.lastSeq);
+    const lastTextRev = Math.max(existing.sync.lastTextRev, sync.lastTextRev);
+    sync = {
+      ...sync,
+      lastSeq,
+      lastTextRev,
+      ...(frozen !== undefined ? { frozen } : {}),
+      ...(sync.accountId === undefined && existing.sync.accountId !== undefined ? { accountId: existing.sync.accountId } : {}),
+    };
+  } else if (!sync && existing.sync?.frozen) {
+    sync = existing.sync;
+  }
+
+  const staleServerSnapshot = bothSynced && incoming.sync!.lastSeq < existing.sync!.lastSeq;
+  return {
+    ...incoming,
+    ...(staleServerSnapshot ? { name: existing.name, people: existing.people, groups: existing.groups } : {}),
+    events,
+    seen: mergeSeen(existing.seen, incoming.seen, events),
+    ...(sync !== undefined ? { sync } : {}),
+  };
+}
+
 export type NewHouseholdInput = { name: string; currency: string; youName: string; others: string[] };
 
 export function createHousehold(input: NewHouseholdInput): ID {
@@ -454,7 +615,7 @@ export function createHousehold(input: NewHouseholdInput): ID {
   enqueueOp(makeOp((base) => ({
     next: { ...base, households: [...base.households.filter((x) => x.id !== h.id), h], activeId: h.id, locked: false },
     changed: true,
-  }), true));
+  }), { setsActive: true }));
   return h.id;
 }
 
@@ -463,7 +624,7 @@ export function loadSample(): ID {
   enqueueOp(makeOp((base) => ({
     next: { ...base, households: [...base.households.filter((x) => x.id !== h.id), h], activeId: h.id, locked: false },
     changed: true,
-  }), true));
+  }), { setsActive: true }));
   return h.id;
 }
 
@@ -471,7 +632,7 @@ export function switchHousehold(id: ID) {
   enqueueOp(makeOp((base) => {
     if (base.activeId === id && !base.locked) return { next: base, changed: false };
     return { next: { ...base, activeId: id, locked: false }, changed: true };
-  }, true));
+  }, { setsActive: true }));
 }
 
 export function renameHousehold(id: ID, name: string) {
@@ -488,18 +649,42 @@ export function putHousehold(h: Household) {
   enqueueOp(makeOp((base) => {
     // A sync that finishes after its account signed out must not bring the household back into view.
     if (h.sync?.accountId && capturedAccount !== undefined && h.sync.accountId !== capturedAccount) {
-      const list = (base.parked?.[h.sync.accountId] ?? []).filter((x) => x.id !== h.id);
+      const parkedList = base.parked?.[h.sync.accountId] ?? [];
+      const existingParked = parkedList.find((x) => x.id === h.id);
+      const mergedParked = mergePutHousehold(existingParked, h, base.undone);
+      const list = parkedList.filter((x) => x.id !== h.id);
       return {
-        next: { ...base, parked: { ...base.parked, [h.sync.accountId]: [...list, h] } },
+        next: { ...base, parked: { ...base.parked, [h.sync.accountId]: [...list, mergedParked] } },
         changed: true,
       };
     }
-    const existing = base.households.find((x) => x.id === h.id);
-    const merged: Household = existing ? { ...h, seen: mergeSeen(existing.seen, h.seen, h.events) } : h;
+    const owner = h.sync ? ownerOf(h) : null;
+    const inHouseholds = base.households.find((x) => x.id === h.id);
+    const sameOwnerInHouseholds = !!inHouseholds && (!inHouseholds.sync || !h.sync || ownerOf(inHouseholds) === owner);
+    const parkedForOwner = owner ? (base.parked?.[owner] ?? []) : [];
+    const existing = sameOwnerInHouseholds
+      ? inHouseholds
+      : owner
+        ? parkedForOwner.find((x) => x.id === h.id)
+        : undefined;
+    const merged = mergePutHousehold(existing, h, base.undone);
+    let nextParked = base.parked ? { ...base.parked } : undefined;
+    if (owner && !sameOwnerInHouseholds && existing && nextParked?.[owner]) {
+      const remaining = nextParked[owner].filter((x) => x.id !== h.id);
+      if (remaining.length) nextParked[owner] = remaining;
+      else delete nextParked[owner];
+    }
+    if (inHouseholds && !sameOwnerInHouseholds && inHouseholds.sync) {
+      const otherOwner = ownerOf(inHouseholds);
+      nextParked ??= {};
+      const parkedOther = (nextParked[otherOwner] ?? []).filter((x) => x.id !== inHouseholds.id);
+      nextParked[otherOwner] = [...parkedOther, inHouseholds];
+    }
     return {
       next: {
         ...base,
-        households: existing
+        ...(nextParked ? { parked: nextParked } : {}),
+        households: inHouseholds
           ? base.households.map((x) => (x.id === h.id ? merged : x))
           : [...base.households, merged],
         activeId: base.activeId ?? h.id,
@@ -510,6 +695,8 @@ export function putHousehold(h: Household) {
 }
 
 export function removeHousehold(id: ID) {
+  const target = state.households.find((h) => h.id === id);
+  const retainOnFailure = !!target?.sync;
   enqueueOp(makeOp((base) => {
     if (!base.households.some((h) => h.id === id)) return { next: base, changed: false };
     const rest = base.households.filter((h) => h.id !== id);
@@ -521,7 +708,7 @@ export function removeHousehold(id: ID) {
       },
       changed: true,
     };
-  }, true));
+  }, { setsActive: true, retainOnFailure }));
 }
 
 /**
@@ -550,21 +737,46 @@ export function setGroups(id: ID, groups: { memberIds: ID[] }[]) {
   enqueueOp(makeOp((base) => {
     const h = base.households.find((x) => x.id === id);
     if (!h || h.sync?.frozen) return { next: base, changed: false };
-    return { next: replaceHousehold(base, id, regroupWithIds(h, arrangement)), changed: true };
+    return { next: replaceHousehold(base, id, regroupWithIds(h, arrangement, true)), changed: true };
   }));
 }
 
 type GroupWithFallbackIds = { memberIds: ID[]; fallbackGroupId?: ID; fallbackServerGroupId?: ID };
 
-function regroupWithIds(h: Household, groups: GroupWithFallbackIds[]): Household {
+function regroupWithIds(h: Household, groups: GroupWithFallbackIds[], reconcileWithLivePeople = false): Household {
   if (hasFinancialHistory(h)) throw new Error('Groups are fixed once money is recorded.');
-  const kept = groups.filter((g) => g.memberIds.length).slice(0, MAX_GROUPS);
+  const livePeople = new Set(h.people.map((p) => p.id));
+  const assigned = new Set<ID>();
+  const kept: GroupWithFallbackIds[] = [];
+  for (const g of groups) {
+    const memberIds: ID[] = [];
+    for (const pid of g.memberIds) {
+      if (!livePeople.has(pid)) {
+        if (!reconcileWithLivePeople) throw new Error('Unknown person in group.');
+        continue;
+      }
+      if (assigned.has(pid)) continue;
+      assigned.add(pid);
+      memberIds.push(pid);
+    }
+    if (memberIds.length) kept.push({ ...g, memberIds });
+  }
+  for (const p of h.people) {
+    if (assigned.has(p.id)) continue;
+    if (!reconcileWithLivePeople) throw new Error('Missing person in group.');
+    assigned.add(p.id);
+    kept.push({ memberIds: [p.id], fallbackGroupId: p.unitId });
+  }
+  if (kept.length > MAX_GROUPS) throw new Error(`Up to ${MAX_GROUPS} groups.`);
   if (kept.some((g) => g.memberIds.length > maxGroupSize())) throw new Error(`A group is up to ${maxGroupSize()} people.`);
   const used = new Set<Group['color']>();
   const prior = kept.map((g) => h.groups.find((old) => old.memberIds.includes(g.memberIds[0])));
   const next: Group[] = kept.map((g, i) => {
     const before = prior[i] && prior.indexOf(prior[i]) === i ? prior[i] : undefined;
-    const color = before && !used.has(before.color) ? before.color : GROUP_COLORS.find((x) => !used.has(x) && !prior.some((p, j) => j > i && p?.color === x))!;
+    const color = before && !used.has(before.color)
+      ? before.color
+      : GROUP_COLORS.find((x) => !used.has(x) && !prior.some((p, j) => j > i && p?.color === x))
+        ?? GROUP_COLORS.find((x) => !used.has(x))!;
     used.add(color);
     if (g.memberIds.length === 1) {
       const person = h.people.find((p) => p.id === g.memberIds[0]);
@@ -576,7 +788,10 @@ function regroupWithIds(h: Household, groups: GroupWithFallbackIds[]): Household
       : { id: g.fallbackGroupId ?? newId('g'), serverGroupId: g.fallbackServerGroupId ?? newId('sg'), color, memberIds: g.memberIds };
   });
   const people = h.people.map((p) => ({ ...p, groupId: next.find((g) => g.memberIds.includes(p.id))!.id }));
-  return { ...h, groups: next, people };
+  const result = { ...h, groups: next, people };
+  // Fail closed: never persist a regrouping that leaves orphaned members or breaks ledger invariants.
+  reduce(result);
+  return result;
 }
 
 /**
@@ -674,7 +889,11 @@ async function append(
   try {
     return await withStorageLock(async () => {
       const batch = pendingOps.slice();
-      const freshDisk = await readDisk();
+      const disk = await readDisk();
+      if (disk.status === 'unreadable') {
+        throw new SaveError(STORAGE_FAILURE_MESSAGE);
+      }
+      const freshDisk = disk.state;
       const base = applyOps(freshDisk, batch).next;
       const visible = partitionByAccount(base, account).next;
       const h = visible.households.find((x) => x.id === householdId);
@@ -801,7 +1020,11 @@ export async function undo(eventId: ID): Promise<boolean> {
         return false;
       }
       const batch = pendingOps.slice();
-      const freshDisk = await readDisk();
+      const disk = await readDisk();
+      if (disk.status === 'unreadable') {
+        throw new SaveError(STORAGE_FAILURE_MESSAGE);
+      }
+      const freshDisk = disk.state;
       const base = applyOps(freshDisk, batch).next;
       const visible = partitionByAccount(base, account).next;
       const h = visible.households.find((x) => x.id === r.householdId);
@@ -818,6 +1041,7 @@ export async function undo(eventId: ID): Promise<boolean> {
       const nextPersisted: PersistedState = {
         ...visible,
         households: visible.households.map((x) => (x.id === h.id ? nextH : x)),
+        undone: recordUndone(visible.undone, eventId, Date.now()),
       };
       try {
         await AsyncStorage.setItem(STORAGE_KEY, serialize(nextPersisted));
@@ -883,7 +1107,7 @@ export function signOut(mode: 'lock' | 'erase') {
     enqueueOp(makeOp((base) => ({
       next: { ...initialPersisted, prefs: base.prefs },
       changed: true,
-    }), true));
+    }), { setsActive: true }));
   }
 }
 

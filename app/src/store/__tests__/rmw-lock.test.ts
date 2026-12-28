@@ -8,6 +8,7 @@ type SharedBus = {
   disk: Map<string, string>;
   failNextWrites: number;
   failAllWrites: boolean;
+  failReads: boolean;
   setItemDelayMs: number;
   setItemCalls: number;
   lockRequests: number;
@@ -21,6 +22,7 @@ function createBus(): SharedBus {
     disk: new Map<string, string>(),
     failNextWrites: 0,
     failAllWrites: false,
+    failReads: false,
     setItemDelayMs: 0,
     setItemCalls: 0,
     lockRequests: 0,
@@ -99,7 +101,10 @@ async function importTab(tabId: string) {
   const myTab = tabId;
   vi.doMock('@react-native-async-storage/async-storage', () => ({
     default: {
-      getItem: async (k: string) => bus.disk.get(k) ?? null,
+      getItem: async (k: string) => {
+        if (bus.failReads) throw new Error('storage read failed');
+        return bus.disk.get(k) ?? null;
+      },
       setItem: async (k: string, v: string) => {
         bus.setItemCalls += 1;
         if (bus.setItemDelayMs > 0) await new Promise((r) => setTimeout(r, bus.setItemDelayMs));
@@ -357,5 +362,256 @@ describe('cross-tab locked RMW storage', () => {
     await tabA.flushPersistence();
     const restored = tabA.getState().households.find((x) => x.id === hid)!;
     expect(restored.events).toHaveLength(0);
+  });
+
+  // --- Round 1 P1 regression tests ---
+
+  test('P1-1: stale putHousehold (pull snapshot) preserves local €20 save, blocks undone €20 resurrection, and keeps frozen monotonic', async () => {
+    const tabA = await importTab('tab-a');
+    await tabA.hydrate();
+    tabA.showAccount('acct-a');
+    const hid = tabA.createHousehold({ name: 'Shared Flat', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    const syncedBase: Household = {
+      ...tabA.activeHousehold(tabA.getState())!,
+      sync: { accountId: 'acct-a', role: 'member', schema: 2, lastSeq: 5, lastTextRev: 1, frozen: false },
+    };
+    tabA.putHousehold(syncedBase);
+    await tabA.flushPersistence();
+
+    // Tab B holds a stale pre-save snapshot (simulating engine.pull() before Tab A's writes land).
+    const tabB = await importTab('tab-b');
+    await tabB.hydrate();
+    tabB.showAccount('acct-a');
+    const stalePreSave = tabB.activeHousehold(tabB.getState())!;
+
+    // (a) Tab A saves local €20; stale pull snapshot from Tab B must NOT erase €20.
+    const ev20 = await tabA.addExpense(tabA.activeHousehold(tabA.getState())!, makeExpense(syncedBase, 2000, 'Market'), 'Market added · €20.00');
+    tabB.putHousehold({
+      ...stalePreSave,
+      sync: { ...stalePreSave.sync!, lastSeq: 6 },
+    });
+    await tabB.flushPersistence();
+    const afterPullA = (JSON.parse(bus.disk.get(STORAGE_KEY)!) as { households: Household[] }).households.find((x) => x.id === hid)!;
+    expect(afterPullA.events.some((e) => e.id === ev20)).toBe(true);
+
+    // (b) Capture a stale snapshot that still includes unsent €20, then Tab A undoes €20;
+    //     applying the stale pull snapshot must NOT resurrect the undone €20.
+    await tabB.refreshFromStorage();
+    const staleWithEv20 = tabB.activeHousehold(tabB.getState())!;
+    expect(staleWithEv20.events.some((e) => e.id === ev20)).toBe(true);
+    await expect(tabA.undo(ev20)).resolves.toBe(true);
+
+    tabB.putHousehold({
+      ...staleWithEv20,
+      sync: { ...staleWithEv20.sync!, lastSeq: 7 },
+    });
+    await tabB.flushPersistence();
+    const afterPullUndo = (JSON.parse(bus.disk.get(STORAGE_KEY)!) as { households: Household[] }).households.find((x) => x.id === hid)!;
+    expect(afterPullUndo.events.some((e) => e.id === ev20)).toBe(false);
+
+    // (c) Household becomes archived (frozen: true) on disk; stale pull with frozen: false
+    //     must NOT clear frozen, so a €90 Save remains blocked.
+    const frozenH: Household = { ...afterPullUndo, sync: { ...afterPullUndo.sync!, frozen: true } };
+    tabA.putHousehold(frozenH);
+    await tabA.flushPersistence();
+
+    tabB.putHousehold({
+      ...stalePreSave,
+      sync: { ...stalePreSave.sync!, lastSeq: 8, frozen: false },
+    });
+    await tabB.flushPersistence();
+
+    const afterStaleUnfreeze = (JSON.parse(bus.disk.get(STORAGE_KEY)!) as { households: Household[] }).households.find((x) => x.id === hid)!;
+    expect(afterStaleUnfreeze.sync?.frozen).toBe(true);
+    await expect(
+      tabA.addExpense(stalePreSave, makeExpense(stalePreSave, 9000, 'Rent'), 'Rent added · €90.00'),
+    ).rejects.toThrow(tabA.FROZEN_HISTORY_MESSAGE);
+  });
+
+  test('P1-2: unreadable or malformed storage fails closed and never overwrites the existing ledger', async () => {
+    const tabA = await importTab('tab-a');
+    await tabA.hydrate();
+    const hid = tabA.createHousehold({ name: 'Keep Me', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    await tabA.flushPersistence();
+    const h0 = tabA.activeHousehold(tabA.getState())!;
+    const evId = await tabA.addExpense(h0, makeExpense(h0, 4200, 'Dinner'), 'Dinner added · €42.00');
+    const goodRaw = bus.disk.get(STORAGE_KEY)!;
+
+    // 1. Transient getItem read exception: prefs write, household write, expense save, and undo
+    //    must all fail closed with zero setItem overwrites.
+    bus.failReads = true;
+    const writesBeforeReadErr = bus.setItemCalls;
+    tabA.setPrefs({ hideAmounts: true });
+    await expect(tabA.flushPersistence()).rejects.toBeInstanceOf(tabA.SaveError);
+    await expect(tabA.addExpense(h0, makeExpense(h0, 500, 'Snack'), 'Snack')).rejects.toBeInstanceOf(tabA.SaveError);
+    await expect(tabA.undo(evId)).rejects.toBeInstanceOf(tabA.SaveError);
+    expect(bus.setItemCalls).toBe(writesBeforeReadErr);
+    expect(bus.disk.get(STORAGE_KEY)).toBe(goodRaw);
+
+    // Recovery once reads succeed again: existing ledger is still intact.
+    bus.failReads = false;
+    await tabA.refreshFromStorage();
+    expect(tabA.getState().households.find((x) => x.id === hid)?.events.map((e) => e.id)).toEqual([evId]);
+
+    // 2. Malformed/truncated JSON on disk: hydrate must not crash, and subsequent writes must
+    //    NOT overwrite or erase the corrupt storage payload.
+    const corruptRaw = '{"version":1,"households":[{"id":"truncated';
+    bus.disk.set(STORAGE_KEY, corruptRaw);
+    const tabB = await importTab('tab-b');
+    await tabB.hydrate();
+    const writesBeforeCorrupt = bus.setItemCalls;
+    tabB.setPrefs({ hideAmounts: true });
+    await expect(tabB.flushPersistence()).rejects.toBeInstanceOf(tabB.SaveError);
+    tabB.createHousehold({ name: 'New', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    await expect(tabB.flushPersistence()).rejects.toBeInstanceOf(tabB.SaveError);
+    expect(bus.setItemCalls).toBe(writesBeforeCorrupt);
+    expect(bus.disk.get(STORAGE_KEY)).toBe(corruptRaw);
+  });
+
+  test('P1-3: switching Account A -> Account B (same shared household ID) -> Account A preserves Account A and its unsent €24 expense', async () => {
+    const tabA = await importTab('tab-a');
+    await tabA.hydrate();
+    tabA.showAccount('acct-a');
+    const sharedPotId = tabA.createHousehold({ name: 'Shared Pot', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    const baseH = tabA.activeHousehold(tabA.getState())!;
+    const ari = baseH.people.find((p) => p.name === 'Ari')!;
+    const sam = baseH.people.find((p) => p.name === 'Sam')!;
+
+    // Account A owns its copy of sharedPotId with an unsent €24 expense.
+    tabA.putHousehold({
+      ...baseH,
+      sync: { accountId: 'acct-a', role: 'owner', schema: 2, lastSeq: 1, lastTextRev: 0 },
+    });
+    await tabA.flushPersistence();
+    const ev24 = await tabA.addExpense(
+      tabA.activeHousehold(tabA.getState())!,
+      makeExpense(baseH, 2400, 'Groceries'),
+      'Groceries added · €24.00',
+    );
+
+    // Switch to Account B, who is another member of the EXACT same sharedPotId.
+    tabA.showAccount('acct-b');
+    await tabA.flushPersistence();
+    expect(tabA.getState().households.some((x) => x.id === sharedPotId)).toBe(false);
+
+    tabA.putHousehold({
+      ...baseH,
+      youId: sam.id,
+      events: [],
+      sync: { accountId: 'acct-b', role: 'member', schema: 2, lastSeq: 1, lastTextRev: 0 },
+    });
+    await tabA.flushPersistence();
+    const seenByB = tabA.getState().households.find((x) => x.id === sharedPotId)!;
+    expect(seenByB.youId).toBe(sam.id);
+    expect(seenByB.events).toHaveLength(0); // Account A's unsent €24 never leaks to Account B
+
+    // Switch back to Account A: Account A's household and unsent €24 expense MUST still be intact!
+    tabA.showAccount('acct-a');
+    await tabA.flushPersistence();
+    const restoredA = tabA.getState().households.find((x) => x.id === sharedPotId);
+    expect(restoredA).toBeDefined();
+    expect(restoredA!.youId).toBe(ari.id);
+    expect(restoredA!.events.some((e) => e.id === ev24 && e.kind === 'expenseAdded' && e.content.amount === 2400)).toBe(true);
+
+    // Switch back to Account B once more and reload: Account B's copy is also preserved cleanly.
+    tabA.showAccount('acct-b');
+    await tabA.flushPersistence();
+    const tabReload = await importTab('tab-reload');
+    await tabReload.hydrate();
+    tabReload.showAccount('acct-a');
+    await tabReload.flushPersistence();
+    const reloadedA = tabReload.getState().households.find((x) => x.id === sharedPotId);
+    expect(reloadedA?.events.some((e) => e.id === ev24)).toBe(true);
+  });
+
+  test('P1-4: concurrent removePerson("Marina") + stale setGroups([[Ari, Sam], [Marina]]) never persists orphaned Marina in groups', async () => {
+    const tabA = await importTab('tab-a');
+    await tabA.hydrate();
+    const hid = tabA.createHousehold({ name: 'Casa Sol', currency: 'EUR', youName: 'Ari', others: ['Sam', 'Marina'] });
+    await tabA.flushPersistence();
+
+    const h0 = tabA.activeHousehold(tabA.getState())!;
+    const ari = h0.people.find((p) => p.name === 'Ari')!;
+    const sam = h0.people.find((p) => p.name === 'Sam')!;
+    const marina = h0.people.find((p) => p.name === 'Marina')!;
+
+    const tabB = await importTab('tab-b');
+    await tabB.hydrate();
+
+    // Tab A removes Marina; concurrently Tab B submits stale setGroups still mentioning Marina.
+    bus.setItemDelayMs = 10;
+    tabA.removePerson(hid, marina.id);
+    await tabA.flushPersistence();
+    tabB.setGroups(hid, [{ memberIds: [ari.id, sam.id] }, { memberIds: [marina.id] }]);
+    await tabB.flushPersistence();
+
+    const onDisk = (JSON.parse(bus.disk.get(STORAGE_KEY)!) as { households: Household[] }).households.find((x) => x.id === hid)!;
+    expect(onDisk.people.map((p) => p.id)).toEqual([ari.id, sam.id]);
+    expect(onDisk.groups.flatMap((g) => g.memberIds)).not.toContain(marina.id);
+    expect(onDisk.groups.flatMap((g) => g.memberIds).sort()).toEqual([ari.id, sam.id].sort());
+    // ledgerOf() and subsequent saves must work without throwing LedgerError.
+    expect(() => tabB.ledgerOf(onDisk)).not.toThrow();
+    await tabA.refreshFromStorage();
+    const savedId = await tabA.addExpense(
+      tabA.activeHousehold(tabA.getState())!,
+      makeExpense(tabA.activeHousehold(tabA.getState())!, 1800, 'Pizza'),
+      'Pizza added · €18.00',
+    );
+    expect(tabA.activeHousehold(tabA.getState())!.events.some((e) => e.id === savedId)).toBe(true);
+
+    // Symmetric case: concurrent addPerson("Leo") + stale setGroups omitting Leo keeps Leo intact.
+    const hid2 = tabA.createHousehold({ name: 'Casa Dos', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    await tabA.flushPersistence();
+    const h2 = tabA.activeHousehold(tabA.getState())!;
+    const [ari2, sam2] = h2.people;
+    await tabB.refreshFromStorage();
+    const leoId = tabA.addPerson(hid2, 'Leo')!;
+    await tabA.flushPersistence();
+    tabB.setGroups(hid2, [{ memberIds: [ari2.id, sam2.id] }]);
+    await tabB.flushPersistence();
+    const disk2 = (JSON.parse(bus.disk.get(STORAGE_KEY)!) as { households: Household[] }).households.find((x) => x.id === hid2)!;
+    expect(disk2.groups.flatMap((g) => g.memberIds).sort()).toEqual([ari2.id, sam2.id, leoId].sort());
+    expect(() => tabB.ledgerOf(disk2)).not.toThrow();
+  });
+
+  test('P1-5: failed storage write during signOutEverywhere retains cleanup intent so retry wipes prior account €23 expense', async () => {
+    const tabA = await importTab('tab-a');
+    await tabA.hydrate();
+    tabA.showAccount('acct-a');
+    const hid = tabA.createHousehold({ name: 'Shared Home', currency: 'EUR', youName: 'Ari', others: ['Sam'] });
+    const h0 = tabA.activeHousehold(tabA.getState())!;
+    tabA.putHousehold({
+      ...h0,
+      sync: { accountId: 'acct-a', role: 'owner', schema: 2, lastSeq: 1, lastTextRev: 0 },
+    });
+    await tabA.flushPersistence();
+    const ev23 = await tabA.addExpense(
+      tabA.activeHousehold(tabA.getState())!,
+      makeExpense(h0, 2300, 'Laundry'),
+      'Laundry added · €23.00',
+    );
+    expect(bus.disk.get(STORAGE_KEY)).toContain(ev23);
+
+    // Attempt 1 of signOutEverywhere() (exact runtime.ts:465-470 sequence):
+    // signOutSession() clears session -> subscribeSession fires showAccount(null),
+    // then forgetAccount('acct-a') + flushPersistence() hits QuotaExceededError.
+    bus.failNextWrites = 1;
+    tabA.showAccount(null);
+    tabA.forgetAccount('acct-a');
+    for (const h of tabA.getState().households.filter((x) => x.sync)) tabA.removeHousehold(h.id);
+    await expect(tabA.flushPersistence()).rejects.toThrow(/QuotaExceededError/);
+
+    // Attempt 2 (retry of signOutEverywhere() after storage recovers):
+    // runtime.ts now sees currentSession() === null (accountId is undefined) and synced() === [],
+    // so only flushPersistence() runs. Retained cleanup MUST still wipe acct-a and €23 from disk!
+    await expect(tabA.flushPersistence()).resolves.toBeUndefined();
+
+    const afterRetry = JSON.parse(bus.disk.get(STORAGE_KEY)!) as {
+      households: Household[];
+      parked?: Record<string, Household[]>;
+    };
+    expect(afterRetry.households.some((x) => x.id === hid)).toBe(false);
+    expect(afterRetry.parked?.['acct-a']).toBeUndefined();
+    expect(bus.disk.get(STORAGE_KEY)).not.toContain(ev23);
   });
 });
