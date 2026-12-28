@@ -16,7 +16,7 @@ const REPEAT_GUARD_MS = 500;
 export function UndoLane() {
   const { c, layout } = useTheme();
   const insets = useSafeAreaInsets();
-  const last = useStore((s) => s.recent[s.recent.length - 1] ?? null);
+  const last = useStore((s) => (s.locked ? null : s.recent[s.recent.length - 1] ?? null));
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const guardRef = useRef({ inFlight: false, until: 0 });

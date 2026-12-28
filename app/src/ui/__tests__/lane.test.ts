@@ -8,7 +8,7 @@ const FAIL_MSG = 'Couldn’t save on this phone. Free up some space, then try ag
 const h = vi.hoisted(() => {
   let c = 0;
   const slots: unknown[] = [], toasts: string[] = [];
-  let recent: Recent[] = [], impl: (id: string) => unknown = async () => true;
+  let recent: Recent[] = [], locked = false, impl: (id: string) => unknown = async () => true;
   class MockSaveError extends Error {}
   return {
     reset() { slots.length = 0; c = 0; },
@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     useRef<T>(init: T) { const i = c++; if (!(i in slots)) slots[i] = { current: init }; return slots[i] as { current: T }; },
     useEffect() { c++; },
     get recent() { return recent; }, set recent(v: Recent[]) { recent = v; },
+    get locked() { return locked; }, set locked(v: boolean) { locked = v; },
     toasts, undoSpy: vi.fn((id: string) => impl(id)),
     setUndo(fn: (id: string) => unknown) { impl = fn; }, SaveError: MockSaveError,
   };
@@ -30,7 +31,7 @@ vi.mock('react', async () => ({ ...(await vi.importActual<typeof import('react')
 vi.mock('react-native', () => ({ View: 'View' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle' }));
-vi.mock('@/store/store', () => ({ SaveError: h.SaveError, SAVE_FAILED_MESSAGE: FAIL_MSG, undo: (id: string) => h.undoSpy(id), useStore: (sel: (s: { recent: Recent[] }) => unknown) => sel({ recent: h.recent }) }));
+vi.mock('@/store/store', () => ({ SaveError: h.SaveError, SAVE_FAILED_MESSAGE: FAIL_MSG, undo: (id: string) => h.undoSpy(id), useStore: (sel: (s: { locked: boolean; recent: Recent[] }) => unknown) => sel({ locked: h.locked, recent: h.recent }) }));
 vi.mock('@/store/ui', () => ({ quietOpens: vi.fn(), showToast: (t: string) => h.toasts.push(t) }));
 vi.mock('../primitives', () => ({ Press: 'Press', T: 'T', haptic: { medium: vi.fn(), warn: vi.fn() } }));
 vi.mock('../theme', () => ({ useTheme: () => ({ c: { lane: '#111', laneInk: '#fff' }, layout: 'phone' }) }));
@@ -48,7 +49,7 @@ function findPress(node: unknown): PressProps | null {
 const press = (): PressProps => { h.begin(); const p = findPress(UndoLane()); if (!p) throw new Error('missing Press'); return p; };
 const twoRecent = () => { const at = Date.now(); return [{ eventId: 'e1', householdId: 'h1', at, label: 'Coffee · €5' }, { eventId: 'e2', householdId: 'h1', at, label: 'Dinner · €40' }]; };
 
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-28T12:00:00.000Z')); h.reset(); h.recent = []; h.toasts.length = 0; h.undoSpy.mockClear(); h.setUndo(async () => true); });
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-28T12:00:00.000Z')); h.reset(); h.recent = []; h.locked = false; h.toasts.length = 0; h.undoSpy.mockClear(); h.setUndo(async () => true); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('UndoLane double-click guard and quota-failure retry', () => {
@@ -113,5 +114,12 @@ describe('UndoLane double-click guard and quota-failure retry', () => {
     expect(h.undoSpy).toHaveBeenCalledTimes(2);
     expect(h.toasts).toEqual([FAIL_MSG, 'Undone. Nothing was shared.']);
     expect(h.recent).toEqual([]);
+  });
+
+  test('hides Undo pill when device is locked (P1-7)', () => {
+    h.recent = [{ eventId: 'e1', householdId: 'h1', at: Date.now(), label: 'Private · €14' }];
+    h.locked = true;
+    h.begin();
+    expect(UndoLane()).toBeNull();
   });
 });

@@ -28,7 +28,7 @@ export type State = {
   /** Households locked on sign-out ("Lock and sign out") stay on the device but hidden. */
   locked: boolean;
   /** Event ids created on this device in this session, newest last: the Undo lane reads these. */
-  recent: { eventId: ID; householdId: ID; at: number; label: string }[];
+  recent: { eventId: ID; householdId: ID; accountId?: string | null; at: number; label: string }[];
   /**
    * Shared households of accounts that aren't signed in right now, by account id ('?' for copies
    * made before households recorded their account). They stay on the device, out of sight, until
@@ -52,6 +52,7 @@ const initial: State = {
 let state: State = initial;
 let hydrated = false;
 let storageUnreadable = false;
+let hydrateEpoch = 0;
 const undoing = new Set<ID>();
 const listeners = new Set<() => void>();
 
@@ -64,23 +65,41 @@ function emit() {
   schedulePersist();
 }
 
-// Writes go through one queue, in order, so an older snapshot can never land after a newer one.
-let writeQueue: Promise<void> = Promise.resolve();
+// Durable writes and mutations go through one serialized queue, in order, so an older snapshot can
+// never land after a newer one and failed writes never leak unconfirmed state to disk.
+let storageActive = 0;
+let storageTail: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-const snapshot = () => {
-  const { recent: _recent, ...rest } = state;
+function enqueueStorage<T>(task: () => Promise<T>): Promise<T> {
+  const execute = () => {
+    try { return task(); }
+    catch (e) { return Promise.reject(e); }
+  };
+  const run = storageActive === 0 ? execute() : storageTail.then(execute);
+  storageActive += 1;
+  storageTail = run.then(() => { storageActive -= 1; }, () => { storageActive -= 1; });
+  return run;
+}
+
+const snapshotOf = (s: State) => {
+  const { recent: _recent, ...rest } = s;
   return JSON.stringify(rest);
 };
+
+function writeRaw(data: string): Promise<void> {
+  if (storageUnreadable) return Promise.reject(new SaveError(SAVE_FAILED_MESSAGE));
+  return AsyncStorage.setItem(STORAGE_KEY, data);
+}
 
 /** Writes the current state to the device now; resolves once it is on disk. */
 function persistNow(): Promise<void> {
   if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
   if (storageUnreadable) return Promise.reject(new SaveError(SAVE_FAILED_MESSAGE));
-  const data = snapshot();
-  const write = writeQueue.catch(() => {}).then(() => AsyncStorage.setItem(STORAGE_KEY, data));
-  writeQueue = write;
-  return write;
+  return enqueueStorage(async () => {
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    await writeRaw(snapshotOf(state));
+  });
 }
 
 export const flushPersistence = persistNow;
@@ -94,31 +113,89 @@ function schedulePersist() {
   }, 150);
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function isValidHousehold(v: unknown): v is Household {
+  if (!isRecord(v)) return false;
+  if (typeof v.id !== 'string' || typeof v.name !== 'string' || typeof v.currency !== 'string') return false;
+  if (typeof v.youId !== 'string' || !Array.isArray(v.people) || !Array.isArray(v.groups) || !Array.isArray(v.events)) return false;
+  if (v.seen !== undefined && !isRecord(v.seen)) return false;
+  if (v.sync !== undefined && (!isRecord(v.sync) || (v.sync.accountId !== undefined && typeof v.sync.accountId !== 'string') || (v.sync.frozen !== undefined && typeof v.sync.frozen !== 'boolean'))) return false;
+  return v.people.every((p) => isRecord(p) && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.groupId === 'string')
+    && v.groups.every((g) => isRecord(g) && typeof g.id === 'string' && Array.isArray(g.memberIds) && g.memberIds.every((m) => typeof m === 'string'))
+    && v.events.every((e) => isRecord(e) && typeof e.id === 'string' && typeof e.kind === 'string' && typeof e.at === 'number' && typeof e.by === 'string' && typeof e.recordId === 'string');
+}
+
+function isValidPrefs(v: unknown): v is Prefs {
+  if (!isRecord(v)) return false;
+  if (v.hideAmounts !== undefined && typeof v.hideAmounts !== 'boolean') return false;
+  if (v.notifications !== undefined && typeof v.notifications !== 'boolean') return false;
+  if (v.appearance !== undefined && v.appearance !== 'system' && v.appearance !== 'light' && v.appearance !== 'dark') return false;
+  return true;
+}
+
+function isValidPersistedState(v: unknown): v is Partial<State> & { version: 1; households: Household[] } {
+  if (!isRecord(v) || v.version !== 1 || !Array.isArray(v.households)) return false;
+  if (!v.households.every(isValidHousehold)) return false;
+  if (v.activeId !== undefined && v.activeId !== null && typeof v.activeId !== 'string') return false;
+  if (v.locked !== undefined && typeof v.locked !== 'boolean') return false;
+  if (v.prefs !== undefined && !isValidPrefs(v.prefs)) return false;
+  if (v.parked !== undefined) {
+    if (!isRecord(v.parked)) return false;
+    for (const list of Object.values(v.parked)) {
+      if (!Array.isArray(list) || !list.every(isValidHousehold)) return false;
+    }
+  }
+  return true;
+}
+
 export async function hydrate(): Promise<void> {
-  if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+  const epoch = ++hydrateEpoch;
+  let nextUnreadable = false;
+  let nextState: State | null = null;
+  let needsPersistLock = false;
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (epoch !== hydrateEpoch) return;
+    const keepLocked = hydrated && state.locked;
     if (raw === null || raw === undefined) {
-      storageUnreadable = false;
-      state = initial;
+      nextUnreadable = false;
+      nextState = { ...initial, locked: keepLocked };
+      needsPersistLock = keepLocked;
     } else {
-      const saved = JSON.parse(raw) as Partial<State> | null;
-      if (saved && typeof saved === 'object' && !Array.isArray(saved) && saved.version === 1 && Array.isArray(saved.households)) {
-        storageUnreadable = false;
-        state = { ...initial, ...saved, recent: [] } as State;
+      const saved = JSON.parse(raw) as unknown;
+      if (isValidPersistedState(saved)) {
+        nextUnreadable = false;
+        const locked = Boolean(saved.locked) || keepLocked;
+        nextState = {
+          ...initial,
+          ...saved,
+          prefs: { ...initial.prefs, ...saved.prefs },
+          locked,
+          recent: [],
+        };
+        needsPersistLock = keepLocked && !saved.locked;
       } else {
-        storageUnreadable = true;
-        state = initial;
+        nextUnreadable = true;
+        nextState = { ...initial, locked: keepLocked };
       }
     }
   } catch {
+    if (epoch !== hydrateEpoch) return;
     // A broken or unreadable saved state must never block the app, and must never be silently overwritten.
-    storageUnreadable = true;
-    state = initial;
+    const keepLocked = hydrated && state.locked;
+    nextUnreadable = true;
+    nextState = { ...initial, locked: keepLocked };
   }
+  if (epoch !== hydrateEpoch || !nextState) return;
+  if (nextUnreadable && persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+  storageUnreadable = nextUnreadable;
+  state = nextState;
   hydrated = true;
   applyAccount();
   notify();
+  if (needsPersistLock && !storageUnreadable) schedulePersist();
 }
 
 // On the web, two tabs share one saved state. When the other tab saves, take its version, so this
@@ -156,6 +233,11 @@ const UNKNOWN_ACCOUNT = '?';
 let account: string | null | undefined;
 
 const ownerOf = (h: Household) => h.sync?.accountId ?? UNKNOWN_ACCOUNT;
+const ownerKeyOf = (h: Household): string | null => (h.sync ? ownerOf(h) : null);
+const matchesHousehold = (h: Household, id: ID, ownerKey: string | null) =>
+  h.id === id && ownerKeyOf(h) === ownerKey;
+const isRecentVisible = (households: Household[], locked: boolean, r: State['recent'][number]) =>
+  !locked && households.some((h) => h.id === r.householdId && (r.accountId === undefined || ownerKeyOf(h) === r.accountId));
 
 /**
  * Shows the shared households of `accountId` (null: signed out or the session expired) and parks
@@ -183,8 +265,7 @@ function applyAccount() {
     if (owner === account) visible.push(kept);
     else (parked[owner] ??= []).push(kept);
   }
-  const visibleIds = new Set(visible.map((h) => h.id));
-  const recent = state.recent.filter((r) => visibleIds.has(r.householdId));
+  const recent = state.recent.filter((r) => isRecentVisible(visible, state.locked, r));
   const unchanged = visible.length === state.households.length && visible.every((h, i) => h === state.households[i])
     && Object.keys(parked).length === Object.keys(state.parked ?? {}).length
     && recent.length === state.recent.length;
@@ -198,12 +279,11 @@ export function forgetAccount(accountId: string) {
   const parked = { ...state.parked };
   delete parked[accountId];
   const rest = state.households.filter((h) => !h.sync || (h.sync.accountId ?? accountId) !== accountId);
-  const keptIds = new Set(rest.map((h) => h.id));
   set({
     ...state,
     parked,
     households: rest,
-    recent: state.recent.filter((r) => keptIds.has(r.householdId)),
+    recent: state.recent.filter((r) => isRecentVisible(rest, state.locked, r)),
     activeId: rest.some((h) => h.id === state.activeId) ? state.activeId : (rest[0]?.id ?? null),
   });
 }
@@ -422,33 +502,69 @@ export class SaveError extends Error {}
 export const FROZEN_HISTORY_MESSAGE = 'This household is read-only. You can still view its history.';
 
 /**
- * Appends a validated event and resolves only once it is written to the device. If the write
- * fails, the event is taken back out and a SaveError is thrown, so nothing is ever reported as
- * saved that a restart would lose.
+ * Appends a validated event and commits it to memory only once it is written to the device.
+ * If the write fails, in-memory state was never mutated and a SaveError is thrown, so nothing
+ * is ever reported as saved that a restart would lose.
  */
 async function append(householdId: ID, event: LedgerEvent, label: string): Promise<ID> {
-  const h = state.households.find((x) => x.id === householdId);
-  if (!h) throw new SaveError('Household not found.');
+  const initialH = state.households.find((x) => x.id === householdId);
+  if (!initialH) throw new SaveError('Household not found.');
   // The current membership wins over a draft opened before the archive arrived.
   // Refuse before validation, persistence, balance changes or success/Undo feedback.
-  if (h.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
+  if (initialH.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
+  const ownerKey = ownerKeyOf(initialH);
   const stamped = stamp(event);
-  const nextH: Household = { ...h, events: [...h.events, stamped] };
-  const nextLedger = reduce(nextH);
-  ledgerCache.set(nextH, nextLedger);
-  state = { ...state, households: state.households.map((x) => (x.id === householdId ? nextH : x)) };
-  notify();
-  try {
-    await persistNow();
-  } catch {
-    state = { ...state, households: state.households.map((x) => (x.id === householdId ? { ...x, events: x.events.filter((e) => e.id !== event.id) } : x)) };
+
+  return enqueueStorage(async () => {
+    if (storageUnreadable) throw new SaveError(SAVE_FAILED_MESSAGE);
+    const h = state.households.find((x) => matchesHousehold(x, householdId, ownerKey));
+    if (!h) throw new SaveError('Household not found.');
+    if (h.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
+    if (state.locked) throw new SaveError('This device is locked.');
+
+    const nextH: Household = { ...h, events: [...h.events, stamped] };
+    const nextLedger = reduce(nextH);
+    const candidate: State = {
+      ...state,
+      households: state.households.map((x) => (x === h ? nextH : x)),
+    };
+    const stateBeforeWrite = state;
+    try {
+      await writeRaw(snapshotOf(candidate));
+    } catch {
+      throw new SaveError(SAVE_FAILED_MESSAGE);
+    }
+
+    const stateChangedDuringWrite = state !== stateBeforeWrite;
+    const live = state.households.find((x) => matchesHousehold(x, householdId, ownerKey));
+    if (live) {
+      const merged: Household = live.events.some((e) => e.id === stamped.id)
+        ? live
+        : { ...live, events: [...live.events, stamped] };
+      if (live === h) ledgerCache.set(merged, nextLedger);
+      const nextHouseholds = state.households.map((x) => (x === live ? merged : x));
+      const entry = { eventId: stamped.id, householdId, accountId: ownerKey, at: stamped.at, label };
+      state = {
+        ...state,
+        households: nextHouseholds,
+        recent: isRecentVisible(nextHouseholds, state.locked, entry)
+          ? [...state.recent.slice(-9), entry]
+          : state.recent,
+      };
+    } else if (ownerKey !== null && state.parked?.[ownerKey]?.some((x) => matchesHousehold(x, householdId, ownerKey))) {
+      const list = state.parked[ownerKey].map((x) =>
+        matchesHousehold(x, householdId, ownerKey) && !x.events.some((e) => e.id === stamped.id)
+          ? { ...x, events: [...x.events, stamped] }
+          : x,
+      );
+      state = { ...state, parked: { ...state.parked, [ownerKey]: list } };
+    }
+    if (!stateChangedDuringWrite && persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    hydrateEpoch += 1;
     notify();
-    throw new SaveError(SAVE_FAILED_MESSAGE);
-  }
-  // Only now is it saved: show it in the undo lane.
-  state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: event.at, label }] };
-  notify();
-  return event.id;
+    if (stateChangedDuringWrite) schedulePersist();
+    return stamped.id;
+  });
 }
 
 const base = (h: Household) => ({ id: newId('e'), at: Date.now(), by: h.youId });
@@ -502,77 +618,66 @@ export function restoreRecord(h: Household, recordId: ID, label: string) {
   return append(h.id, { ...base(h), kind: 'recordRestored', recordId }, label);
 }
 
-function insertAtPosition<T>(
-  list: T[],
-  item: T,
-  idOf: (x: T) => ID,
-  originalIndex: number,
-  afterId: ID | undefined,
-  beforeId: ID | undefined,
-): T[] {
-  if (list.some((x) => idOf(x) === idOf(item))) return list;
-  const bi = beforeId !== undefined ? list.findIndex((x) => idOf(x) === beforeId) : -1;
-  const ai = bi < 0 && afterId !== undefined ? list.findIndex((x) => idOf(x) === afterId) : -1;
-  const at = bi >= 0 ? bi : ai >= 0 ? ai + 1 : Math.min(originalIndex, list.length);
-  return [...list.slice(0, at), item, ...list.slice(at)];
-}
-
 /** Undo removes an event only while it is inside its window and has not been shared. */
-export async function undo(eventId: ID): Promise<boolean> {
-  if (undoing.has(eventId)) return false;
-  const rIndex = state.recent.findIndex((x) => x.eventId === eventId);
-  if (rIndex < 0) return false;
-  const r = state.recent[rIndex];
-  const h = state.households.find((x) => x.id === r.householdId);
-  const evIndex = h ? h.events.findIndex((e) => e.id === eventId) : -1;
-  const ev = evIndex >= 0 ? h!.events[evIndex] : undefined;
-  if (!h || !ev || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
-
-  const afterEvId = evIndex > 0 ? h.events[evIndex - 1].id : undefined;
-  const beforeEvId = evIndex + 1 < h.events.length ? h.events[evIndex + 1].id : undefined;
-  const afterRecentId = rIndex > 0 ? state.recent[rIndex - 1].eventId : undefined;
-  const beforeRecentId = rIndex + 1 < state.recent.length ? state.recent[rIndex + 1].eventId : undefined;
-
+export function undo(eventId: ID): Promise<boolean> {
+  if (state.locked || undoing.has(eventId)) return Promise.resolve(false);
+  if (!state.recent.some((x) => x.eventId === eventId)) return Promise.resolve(false);
   undoing.add(eventId);
-  const next = { ...h, events: h.events.filter((e) => e.id !== eventId) };
-  state = {
-    ...state,
-    households: state.households.map((x) => (x.id === h.id ? next : x)),
-  };
-  notify();
-  try {
-    await persistNow();
-  } catch {
-    const inVisible = state.households.some((x) => x.id === h.id);
-    const restoreEvent = (x: Household): Household =>
-      x.id === h.id ? { ...x, events: insertAtPosition(x.events, ev, (e) => e.id, evIndex, afterEvId, beforeEvId) } : x;
-    const households = inVisible ? state.households.map(restoreEvent) : state.households;
-    let parked = state.parked;
-    if (!inVisible && parked) {
-      let changed = false;
-      const nextParked: Record<string, Household[]> = {};
-      for (const [k, list] of Object.entries(parked)) {
-        if (list.some((x) => x.id === h.id)) {
-          nextParked[k] = list.map(restoreEvent);
-          changed = true;
-        } else {
-          nextParked[k] = list;
-        }
-      }
-      if (changed) parked = nextParked;
+  return enqueueStorage(async () => {
+    if (state.locked) return false;
+    const r = state.recent.find((x) => x.eventId === eventId);
+    if (!r) return false;
+    const h = state.households.find((x) => x.id === r.householdId && (r.accountId === undefined || ownerKeyOf(x) === r.accountId));
+    const ev = h?.events.find((e) => e.id === eventId);
+    if (!h || !ev || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
+    if (storageUnreadable) throw new SaveError(SAVE_FAILED_MESSAGE);
+
+    const ownerKey = ownerKeyOf(h);
+    const nextH: Household = { ...h, events: h.events.filter((e) => e.id !== eventId) };
+    const candidate: State = {
+      ...state,
+      households: state.households.map((x) => (x === h ? nextH : x)),
+    };
+    const stateBeforeWrite = state;
+    try {
+      await writeRaw(snapshotOf(candidate));
+    } catch {
+      throw new SaveError(SAVE_FAILED_MESSAGE);
     }
-    const recent = inVisible
-      ? insertAtPosition(state.recent, r, (x) => x.eventId, rIndex, afterRecentId, beforeRecentId)
-      : state.recent;
-    state = { ...state, households, parked, recent };
+
+    const stateChangedDuringWrite = state !== stateBeforeWrite;
+    const live = state.households.find((x) => matchesHousehold(x, h.id, ownerKey));
+    const parkedH = !live && ownerKey !== null
+      ? state.parked?.[ownerKey]?.find((x) => matchesHousehold(x, h.id, ownerKey))
+      : undefined;
+    const targetEv = (live ?? parkedH)?.events.find((e) => e.id === eventId);
+    if ((targetEv && targetEv.seq !== undefined) || isSending(eventId)) {
+      state = { ...state, recent: state.recent.filter((x) => x.eventId !== eventId) };
+      notify();
+      schedulePersist();
+      return false;
+    }
+
+    const strip = (x: Household): Household =>
+      matchesHousehold(x, h.id, ownerKey) ? { ...x, events: x.events.filter((e) => e.id !== eventId) } : x;
+    const households = live ? state.households.map(strip) : state.households;
+    const parked = parkedH && ownerKey !== null && state.parked
+      ? { ...state.parked, [ownerKey]: state.parked[ownerKey].map(strip) }
+      : state.parked;
+    state = {
+      ...state,
+      households,
+      parked,
+      recent: state.recent.filter((x) => x.eventId !== eventId),
+    };
+    if (!stateChangedDuringWrite && persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    hydrateEpoch += 1;
     notify();
-    throw new SaveError(SAVE_FAILED_MESSAGE);
-  } finally {
+    if (stateChangedDuringWrite) schedulePersist();
+    return true;
+  }).finally(() => {
     undoing.delete(eventId);
-  }
-  state = { ...state, recent: state.recent.filter((x) => x.eventId !== eventId) };
-  notify();
-  return true;
+  });
 }
 
 export function markSeen(householdId: ID, eventIds: ID[]) {
@@ -593,8 +698,9 @@ export function markSeen(householdId: ID, eventIds: ID[]) {
 export function setPrefs(p: Partial<Prefs>) { set({ ...state, prefs: { ...state.prefs, ...p } }); }
 
 export function signOut(mode: 'lock' | 'erase') {
-  if (mode === 'lock') set({ ...state, locked: true });
+  if (mode === 'lock') set({ ...state, locked: true, recent: [] });
   else {
+    hydrateEpoch += 1;
     storageUnreadable = false;
     set({ ...initial, prefs: state.prefs });
   }
