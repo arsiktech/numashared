@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 import type { Household, ID } from '../core/types';
 import { ALL_ON, type AgentPermission, type AgentPermissions } from '../features/agents/permissions';
-import { claimParked, flushPersistence, forgetAccount, getState, putHousehold, removeHousehold, showAccount, switchHousehold } from '../store/store';
+import { claimParked, flushPersistence, forgetAccount, getState, persistSyncSetup, putHousehold, refreshLocalState, removeHousehold, showAccount, switchHousehold } from '../store/store';
 import { previewDeletion, runDeletion, type DeletionDeps, type DeletionPreview } from './accountDeletion';
 import { accessToken, currentSession, forgetSession, loadSession, post, readDeletion, writeDeletion, signInWithApple, signInWithGoogle, signOutSession, subscribeSession } from './auth';
 import { CONVEX_URL, PUBLIC_SITE_URL, SITE_URL } from './config';
@@ -14,7 +14,7 @@ import { refreshContract } from './contract';
 import {
   base64url, isFrozenPot, inviteUsable, INVITE_RECHECK_MS,
   addPersonOnline, adoptPots, deleteHouseholdOnline, removePersonOnline, claimInvite, claimInviteWithRecheck, failureOf, flush, issueInvites, leaveOnline, promote, pull,
-  regroupOnline, renameOnline, resolveInvite, resume, retryReasons, stageSync, SEND_DELAY_MS,
+  regroupOnline, renameOnline, resolveInvite, resume, retryReasons, SEND_DELAY_MS,
   type Access, type Backend, type InvitePreview, type PotSummary,
 } from './engine';
 
@@ -70,6 +70,7 @@ const backend: Backend = {
 };
 
 const access: Access = {
+  beforeDispatch: () => refreshLocalState(),
   get: (id) => getState().households.find((h) => h.id === id),
   // Every shared copy records the account it belongs to (see showAccount).
   put: (h) => {
@@ -81,6 +82,19 @@ const access: Access = {
 };
 
 const synced = () => getState().households.filter((h) => h.sync);
+
+// A subscription wake-up can arrive while the Share button is still awaiting
+// the same promotion. Both callers need the result of that one request.
+const promotions = new Map<ID, Promise<void>>();
+function promoteOnce(id: ID): Promise<void> {
+  const key = access.get(id)?.sync?.setup?.renameEventId;
+  if (!key) return Promise.resolve();
+  const pending = promotions.get(key);
+  if (pending) return pending;
+  const request = promote(backend, access, id).finally(() => promotions.delete(key));
+  promotions.set(key, request);
+  return request;
+}
 
 // ---------- one sync at a time ----------
 
@@ -123,7 +137,7 @@ async function syncOnce() {
     for (const h of synced()) {
       const pot = pots.find((p) => p.potId === h.id);
       try {
-        if (h.sync!.setup) await promote(backend, access, h.id);
+        if (h.sync!.setup) await promoteOnce(h.id);
         if (!pot && !h.sync!.setup) continue; // no longer a member: keep the local copy readable
         if (pot && (Number(pot.lastSequence) > h.sync!.lastSeq || Number(pot.lastTextRevision) > h.sync!.lastTextRev)) {
           await pull(backend, access, h.id, { archived: isFrozenPot(pot) });
@@ -274,11 +288,15 @@ export async function signIn(provider: 'apple' | 'google' = 'apple', webIdToken?
 
 /** Moves a household that lives only on this device to the server (you become its owner). */
 export async function turnOnSync(householdId: ID): Promise<ID> {
-  if (!currentSession()) throw new NeedsSignIn();
+  const accountId = currentSession()?.accountId;
+  if (!accountId) throw new NeedsSignIn();
+  const id = await persistSyncSetup(householdId, () => {
+    if (currentSession()?.accountId !== accountId) throw new NeedsSignIn();
+    return accountId;
+  });
+  if (currentSession()?.accountId !== accountId) throw new NeedsSignIn();
   connect();
-  const id = stageSync(access, householdId);
-  switchHousehold(id);
-  await within(promote(backend, access, id));
+  await within(promoteOnce(id));
   void requestSync();
   return id;
 }

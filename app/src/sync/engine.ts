@@ -26,6 +26,8 @@ export interface Backend {
 }
 
 export interface Access {
+  /** Wait for local writes and pick up an Undo from another tab before dispatch. */
+  beforeDispatch?(): Promise<void>;
   get(id: ID): Household | undefined;
   /** Replaces the household with the same id, or adds it. */
   put(h: Household): void;
@@ -174,14 +176,8 @@ function couples(h: Household): WireSettlementGroup[] {
 /** Everyone, you first: the order of personal units on the server. */
 const peopleOrder = (h: Household) => [h.people.find((p) => p.id === h.youId)!, ...h.people.filter((p) => p.id !== h.youId)];
 
-/**
- * Readies a household that so far lives only on this device: fixes identities and the setup
- * stamps (so a retried upload is byte-identical) and stores it. Returns its (possibly new) id.
- */
-export function stageSync(access: Access, householdId: ID, now = Date.now()): ID {
-  const local = access.get(householdId);
-  if (!local) throw new Error('Household not found.');
-  if (local.sync) return local.id;
+/** Prepare a single snapshot, without publishing any remapped ids or starting sync. */
+export function prepareSyncSetup(local: Household, now = Date.now()): Household & { sync: SyncMeta } {
   const h = prepareForSync(local, now);
   const ready = h.events.filter((e) => now - e.at >= SEND_DELAY_MS).slice(0, Math.max(0, 97 - h.people.length));
   const setup: Setup = {
@@ -192,9 +188,16 @@ export function stageSync(access: Access, householdId: ID, now = Date.now()): ID
     groupEventId: uuidv7(now),
     financialEventIds: ready.map((e) => e.id),
   };
-  // The id may have changed: drop the old copy so the household is not listed twice.
+  return { ...h, sync: { role: 'owner', schema: 2, lastSeq: 0, lastTextRev: 0, setup } };
+}
+
+export function stageSync(access: Access, householdId: ID, now = Date.now()): ID {
+  const local = access.get(householdId);
+  if (!local) throw new Error('Household not found.');
+  if (local.sync) return local.id;
+  const h = prepareSyncSetup(local, now);
   if (h.id !== local.id) access.remove(local.id);
-  access.put({ ...h, sync: { role: 'owner', schema: 2, lastSeq: 0, lastTextRev: 0, setup } });
+  access.put(h);
   return h.id;
 }
 
@@ -349,6 +352,10 @@ export async function flush(backend: Backend, access: Access, householdId: ID, n
     const next = h.events.find((e) => e.seq === undefined);
     if (!next) return 'done';
     if (now() - next.at < SEND_DELAY_MS) return 'waiting';
+    if (access.beforeDispatch) {
+      await access.beforeDispatch();
+      if (access.get(householdId) !== h) continue;
+    }
     // Anything still waiting to send was recorded on this phone, so it is ours. Sheet imports made
     // before this rule named each payer as the recorder, which the server refuses.
     const own = next.by === h.youId ? next : { ...next, by: h.youId };

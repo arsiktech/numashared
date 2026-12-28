@@ -13,8 +13,9 @@ import { GROUP_COLORS, MAX_GROUPS } from '@/core/types';
 import { maxGroupSize } from '../sync/contract';
 import { newId, inviteCode, todayISO } from './ids';
 import { showToast } from './ui';
+import { currentCopy, rebasePending } from './tabs';
 import { isPersonReferenced, stamp } from '../sync/mapping';
-import { isSending } from '../sync/engine';
+import { isSending, prepareSyncSetup } from '../sync/engine';
 
 export type Appearance = 'system' | 'light' | 'dark';
 
@@ -61,44 +62,151 @@ function emit() {
   schedulePersist();
 }
 
-// Writes go through one queue, in order, so an older snapshot can never land after a newer one.
+const web = typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined';
+let lastSaved = { raw: null as string | null, state: initial };
 let writeQueue: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let dirty = false;
+const writeFailure = 'Couldn’t save on this device. Free up some space, then try again.';
 
-const snapshot = () => {
-  const { recent: _recent, ...rest } = state;
-  return JSON.stringify(rest);
-};
-
-/** Writes the current state to the device now; resolves once it is on disk. */
-function persistNow(): Promise<void> {
-  if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-  const data = snapshot();
-  const write = writeQueue.catch(() => {}).then(() => AsyncStorage.setItem(STORAGE_KEY, data));
-  writeQueue = write;
-  return write;
+function readSnapshot(raw: string | null): State {
+  if (raw === null) return initial;
+  const saved = JSON.parse(raw) as Partial<State>;
+  if (saved.version !== 1 || !Array.isArray(saved.households)) throw new SaveError('Cannot read saved households.');
+  return { ...initial, ...saved, recent: [] };
 }
 
-export const flushPersistence = persistNow;
+async function writeSnapshot(snapshot: State) {
+  const { recent: _recent, ...rest } = snapshot;
+  const data = JSON.stringify(rest);
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, data);
+    if (web) lastSaved = { raw: data, state: snapshot };
+  } catch {
+    throw new SaveError(writeFailure);
+  }
+}
+
+// A notification can be delayed, skipped or already obsolete. Always read the current value
+// inside the lock. Ledger writes run entirely inside this same queue, so no uncommitted local
+// expense needs to be unioned into a remote snapshot (that would also resurrect an Undo).
+async function refreshFromStorage() {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY);
+  if (raw === lastSaved.raw) return;
+  const disk = readSnapshot(raw);
+  const saved = dirty ? rebasePending(lastSaved.state, state, disk) : disk;
+  lastSaved = { raw, state: disk };
+  const visible = (id: ID | null) => saved.households.some((h) => h.id === id);
+  const activeId = visible(state.activeId) ? state.activeId : visible(saved.activeId) ? saved.activeId : saved.households[0]?.id ?? null;
+  state = { ...saved, activeId, recent: state.recent };
+  applyAccount();
+  notify();
+}
+
+// Serialize the read, validation and durable write, not just setItem. The lock is origin-wide
+// on web. Never hold it while waiting for the network.
+function storageTask<T>(work: () => Promise<T>): Promise<T> {
+  const run = async () => {
+    if (web) {
+      try { await refreshFromStorage(); } catch { throw new SaveError(writeFailure); }
+    }
+    return work();
+  };
+  const task = writeQueue.then(async () => {
+    let started = false;
+    try {
+      const locks = web && window.navigator?.locks;
+      if (locks) return await locks.request(STORAGE_KEY, () => {
+        started = true;
+        return run();
+      });
+    } catch (error) {
+      // Restricted contexts can deny even reading locks. Only acquisition can fall
+      // back to the per-tab queue. A failing write must never execute a second time.
+      if (started) throw error;
+    }
+    return run();
+  });
+  writeQueue = task.then(() => {}, () => {});
+  return task;
+}
+
+export const refreshLocalState = () => storageTask(async () => {});
+
+function persisted() {
+  dirty = false;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+}
+
+async function persistState() {
+  const snapshot = state;
+  await writeSnapshot(snapshot);
+  if (state === snapshot) persisted();
+}
+
+export const flushPersistence = () => storageTask(persistState);
+
+/** Setup is a single durable change, never a pending background edit. In particular,
+ * the live subscription must not see a setup while its write can still fail. */
+export function persistSyncSetup(householdId: ID, getOwner: () => string) {
+  return storageTask(async () => {
+    const accountId = getOwner();
+    const previous = state;
+    const local = previous.households.find((h) => h.id === householdId);
+    if (!local || previous.locked) throw new SaveError('Household not found.');
+    const wrongAccount = () => account !== undefined && account !== accountId;
+    if (wrongAccount() || (local.sync?.accountId && local.sync.accountId !== accountId)) throw new SaveError('Account changed.');
+    if (local.sync) return local.id;
+
+    const ready = prepareSyncSetup(local);
+    const next = { ...ready, sync: { ...ready.sync, accountId } };
+    const replace = (s: State): State => ({
+      ...s,
+      households: s.households.map((h) => h === local ? next : h),
+      activeId: s.activeId === previous.activeId ? next.id : s.activeId,
+      recent: next.id === local.id ? s.recent : s.recent.filter((r) => r.householdId !== local.id),
+    });
+    const saved = replace(previous);
+    await writeSnapshot(saved);
+    // A native write can overlap a sign-out or a same-device roster edit. Keep
+    // that change and require a fresh setup instead of mixing the two rosters.
+    if (wrongAccount() || state.locked || !state.households.includes(local)) {
+      await persistState();
+      throw new SaveError('Household changed. Try sharing again.');
+    }
+    if (state === previous) {
+      state = saved;
+      persisted();
+    } else {
+      state = replace(state);
+    }
+    notify();
+    return next.id;
+  });
+}
 
 /** Background changes (preferences, sync, seen marks) are batched; a failure is still shown. */
-function schedulePersist() {
+function schedulePersist(retry = false) {
   if (!hydrated) return;
+  dirty = true;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
-  }, 150);
+    persistTimer = null;
+    flushPersistence().catch(() => {
+      showToast(writeFailure);
+      if (!retry && dirty && !persistTimer) schedulePersist(true);
+    });
+  }, retry ? 1000 : 150);
 }
 
 export async function hydrate(): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<State>;
-      if (saved.version === 1 && Array.isArray(saved.households)) {
-        state = { ...initial, ...saved, recent: [] } as State;
-      }
-    }
+    // Remember even unreadable bytes so the next write can replace them. If another
+    // tab repairs storage first, rebase local changes against the empty starting state.
+    try { state = readSnapshot(raw); } catch { state = initial; }
+    if (web) lastSaved = { raw, state };
   } catch {
     // A broken saved state must never block the app; start empty.
   }
@@ -107,31 +215,10 @@ export async function hydrate(): Promise<void> {
   notify();
 }
 
-// On the web, two tabs share one saved state. When the other tab saves, take its version, so this
-// tab's next save can't write over what was added there. Changes this tab hasn't saved yet (a save
-// is pending) are kept: events are append-only, so the two lists are joined by id.
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined') {
+if (web) {
   window.addEventListener('storage', (e) => {
-    if (e.key !== STORAGE_KEY || !e.newValue || !hydrated) return;
-    let saved: Partial<State>;
-    try { saved = JSON.parse(e.newValue) as Partial<State>; } catch { return; }
-    if (saved.version !== 1 || !Array.isArray(saved.households)) return;
-    const pending = persistTimer !== null;
-    const join = (theirs: Household): Household => {
-      const mine = state.households.find((h) => h.id === theirs.id);
-      if (!pending || !mine) return theirs;
-      const known = new Set(theirs.events.map((ev) => ev.id));
-      const extra = mine.events.filter((ev) => !known.has(ev.id));
-      return extra.length ? { ...theirs, events: [...theirs.events, ...extra] } : theirs;
-    };
-    const households = saved.households.map(join);
-    if (pending) households.push(...state.households.filter((h) => !saved.households!.some((x) => x.id === h.id)));
-    // Each tab keeps showing the household it was on, so a screen mid-setup isn't swapped out under it.
-    const activeId = households.some((h) => h.id === state.activeId) ? state.activeId : saved.activeId ?? null;
-    state = { ...initial, ...saved, households, activeId, recent: state.recent } as State;
-    notify();
-    if (pending) schedulePersist();
-    applyAccount();
+    if (e.key !== STORAGE_KEY || !hydrated) return;
+    void refreshLocalState().catch(() => showToast('Couldn’t read changes from another tab.'));
   });
 }
 
@@ -306,13 +393,22 @@ export function removeHousehold(id: ID) {
  * The currency is fixed once the first financial record exists, and once the household is shared
  * (the server fixed it when the household moved there).
  */
-export const currencyLocked = (h: Household) => h.events.length > 0 || !!h.sync;
+export const currencyLocked = (h: Household) => hasFinancialHistory(h) || !!h.sync;
 
 export function setCurrency(id: ID, currency: string) {
   updateHousehold(id, (h) => (currencyLocked(h) ? h : { ...h, currency }));
 }
 
-export function hasFinancialHistory(h: Household) { return h.events.length > 0; }
+// Only one ledger write runs at a time. Setup guards must see its references while
+// storage is pending, even though subscribers and the Undo lane cannot see the event yet.
+let writing: Household | undefined;
+function pendingLedger(h: Household) {
+  return writing?.id === h.id && writing.youId === h.youId ? writing : undefined;
+}
+
+export function hasFinancialHistory(h: Household) {
+  return h.events.length > 0 || !!pendingLedger(h)?.events.length;
+}
 
 /** Regroup people. Allowed only before the first financial record (core contract). */
 export function setGroups(id: ID, groups: { memberIds: ID[] }[]) {
@@ -350,6 +446,8 @@ export function regroup(h: Household, groups: { memberIds: ID[] }[]): Household 
 export function canRemovePerson(h: Household, personId: ID): boolean {
   const p = h.people.find((x) => x.id === personId);
   if (!p || p.id === h.youId || p.joined || isPersonReferenced(h, personId)) return false;
+  const pending = pendingLedger(h);
+  if (pending && isPersonReferenced(pending, personId)) return false;
   const group = h.groups.find((g) => g.id === p.groupId);
   // Leaving a shared group changes that group, which is only allowed before any money.
   return !(group && group.memberIds.length > 1 && hasFinancialHistory(h));
@@ -404,47 +502,63 @@ export function addPerson(id: ID, name: string): ID | null {
 export class SaveError extends Error {}
 export const FROZEN_HISTORY_MESSAGE = 'This household is read-only. You can still view its history.';
 
-/**
- * Appends a validated event and resolves only once it is written to the device. If the write
- * fails, the event is taken back out and a SaveError is thrown, so nothing is ever reported as
- * saved that a restart would lose.
- */
-async function append(householdId: ID, event: LedgerEvent, label: string): Promise<ID> {
-  const h = state.households.find((x) => x.id === householdId);
-  if (!h) throw new SaveError('Household not found.');
-  // The current membership wins over a draft opened before the archive arrived.
-  // Refuse before validation, persistence, balance changes or success/Undo feedback.
-  if (h.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
-  const stamped = stamp(event);
-  const nextH: Household = { ...h, events: [...h.events, stamped] };
-  const nextLedger = reduce(nextH);
-  ledgerCache.set(nextH, nextLedger);
-  state = { ...state, households: state.households.map((x) => (x.id === householdId ? nextH : x)) };
-  notify();
-  try {
-    await persistNow();
-  } catch {
-    state = { ...state, households: state.households.map((x) => (x.id === householdId ? { ...x, events: x.events.filter((e) => e.id !== event.id) } : x)) };
-    notify();
-    throw new SaveError('Couldn’t save on this phone. Free up some space, then try again.');
+/** Publish a ledger change only once durable. Preserve any sync or UI updates made while
+ * native storage was writing, even if the account was parked in the meantime. */
+async function commitEvents(h: Household, change: (events: LedgerEvent[]) => LedgerEvent[]) {
+  const next = { ...h, events: change(h.events) };
+  ledgerCache.set(next, reduce(next));
+  const previous = state;
+  const saved = { ...state, households: state.households.map((x) => x === h ? next : x) };
+  writing = next;
+  try { await writeSnapshot(saved); } finally { writing = undefined; }
+  if (state === previous) {
+    state = saved;
+    persisted();
+    return;
   }
-  // Only now is it saved: show it in the undo lane.
-  state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: event.at, label }] };
-  notify();
-  return event.id;
+  const target = currentCopy(h, previous, state);
+  const update = (x: Household) => {
+    if (x !== target) return x;
+    if (x === h) return next;
+    const updated = { ...x, currency: h.currency, events: change(x.events) };
+    ledgerCache.set(updated, reduce(updated));
+    return updated;
+  };
+  state = {
+    ...state,
+    households: state.households.map(update),
+    parked: state.parked && Object.fromEntries(Object.entries(state.parked).map(([id, list]) => [id, list.map(update)])),
+  };
+}
+
+function append(opened: Household, event: LedgerEvent, label: string): Promise<ID> {
+  return storageTask(async () => {
+    const householdId = opened.id;
+    const h = state.households.find((x) => x.id === householdId);
+    if (!h || state.locked || h.youId !== event.by || h.currency !== opened.currency) throw new SaveError('Household not found.');
+    if (h.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
+    if (opened.sync?.accountId && ownerOf(h) !== ownerOf(opened)) throw new SaveError('Account changed.');
+    const stamped = stamp({ ...event, at: Date.now() });
+    await commitEvents(h, (events) => [...events, stamped]);
+    if (state.households.some((x) => x.id === householdId && x.youId === h.youId && x.events.some((e) => e.id === event.id))) {
+      state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: stamped.at, label }] };
+    }
+    notify();
+    return event.id;
+  });
 }
 
 const base = (h: Household) => ({ id: newId('e'), at: Date.now(), by: h.youId });
 
 export function addExpense(h: Household, content: ExpenseContent, label: string) {
-  return append(h.id, { ...base(h), kind: 'expenseAdded', recordId: newId('r'), content }, label);
+  return append(h, { ...base(h), kind: 'expenseAdded', recordId: newId('r'), content }, label);
 }
 
 export function reviseExpense(h: Household, recordId: ID, content: ExpenseContent, reason: string | undefined, label: string) {
   // The edit replaces the revision currently applied: the latest one for this record.
   const head = [...h.events].reverse().find((e) => e.recordId === recordId && (e.kind === 'expenseAdded' || e.kind === 'expenseRevised'));
   const basis = head ? { kind: 'parent' as const, parentEventId: head.id } : undefined;
-  return append(h.id, { ...base(h), kind: 'expenseRevised', recordId, content, reason, basis }, label);
+  return append(h, { ...base(h), kind: 'expenseRevised', recordId, content, reason, basis }, label);
 }
 
 /**
@@ -459,48 +573,43 @@ export function keepVersion(h: Household, recordId: ID, keepEventId: ID, label: 
   const content = r.revisions.find((v) => v.eventId === keepEventId)!.content;
   const basis = { kind: 'resolution' as const, firstEventId, secondEventId };
   return r.kind === 'opening'
-    ? append(h.id, { ...base(h), kind: 'openingRevised', recordId, content: content as OpeningContent, basis }, label)
-    : append(h.id, { ...base(h), kind: 'expenseRevised', recordId, content: content as ExpenseContent, basis }, label);
+    ? append(h, { ...base(h), kind: 'openingRevised', recordId, content: content as OpeningContent, basis }, label)
+    : append(h, { ...base(h), kind: 'expenseRevised', recordId, content: content as ExpenseContent, basis }, label);
 }
 
 export function recordSettlement(h: Household, content: SettlementContent, label: string) {
-  return append(h.id, { ...base(h), kind: 'settlementRecorded', recordId: newId('r'), content }, label);
+  return append(h, { ...base(h), kind: 'settlementRecorded', recordId: newId('r'), content }, label);
 }
 
 export function flagSettlement(h: Household, recordId: ID, reason?: string) {
-  return append(h.id, { ...base(h), kind: 'settlementFlagged', recordId, reason }, 'Repayment flagged');
+  return append(h, { ...base(h), kind: 'settlementFlagged', recordId, reason }, 'Repayment flagged');
 }
 
 export function setOpeningBalance(h: Household, entries: OpeningEntry[], note?: string) {
-  return append(h.id, {
+  return append(h, {
     ...base(h), kind: 'openingBalanceSet', recordId: newId('r'), content: { entries, note, date: todayISO() },
   }, 'Opening balance');
 }
 
 export function voidRecord(h: Household, recordId: ID, reason: string, label: string) {
-  return append(h.id, { ...base(h), kind: 'recordVoided', recordId, reason }, label);
+  return append(h, { ...base(h), kind: 'recordVoided', recordId, reason }, label);
 }
 
 export function restoreRecord(h: Household, recordId: ID, label: string) {
-  return append(h.id, { ...base(h), kind: 'recordRestored', recordId }, label);
+  return append(h, { ...base(h), kind: 'recordRestored', recordId }, label);
 }
 
 /** Undo removes an event only while it is inside its window and has not been shared. */
-export function undo(eventId: ID): boolean {
-  const r = state.recent.find((x) => x.eventId === eventId);
-  if (!r) return false;
-  const h = state.households.find((x) => x.id === r.householdId);
-  const ev = h?.events.find((e) => e.id === eventId);
-  if (!h || !ev || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
-  const next = { ...h, events: h.events.filter((e) => e.id !== eventId) };
-  set({
-    ...state,
-    households: state.households.map((x) => (x.id === h.id ? next : x)),
-    recent: state.recent.filter((x) => x.eventId !== eventId),
+export function undo(eventId: ID): Promise<boolean> {
+  return storageTask(async () => {
+    const r = state.recent.find((x) => x.eventId === eventId);
+    const h = activeHousehold(state);
+    if (!h || h.id !== r?.householdId || h.sync?.frozen || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
+    await commitEvents(h, (events) => events.filter((e) => e.id !== eventId));
+    state = { ...state, recent: state.recent.filter((x) => x.eventId !== eventId) };
+    notify();
+    return true;
   });
-  // An undo must stick even if the app closes right away.
-  persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
-  return true;
 }
 
 export function markSeen(householdId: ID, eventIds: ID[]) {
