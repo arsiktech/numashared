@@ -1,5 +1,6 @@
 // Local-first household store. Every change is an appended ledger event, validated by the core
-// before it is accepted. State persists on the device; sync plugs in behind `syncState` later.
+// before it is accepted. All durable storage writes run as lock-serialized Read-Modify-Write
+// operations against the latest persisted snapshot so concurrent tabs never overwrite each other.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import {
@@ -12,6 +13,7 @@ import type {
 import { GROUP_COLORS, MAX_GROUPS } from '@/core/types';
 import { maxGroupSize } from '../sync/contract';
 import { newId, inviteCode, todayISO } from './ids';
+import { withStorageLock } from './storageLock';
 import { showToast } from './ui';
 import { isPersonReferenced, stamp } from '../sync/mapping';
 import { isSending } from '../sync/engine';
@@ -37,101 +39,259 @@ export type State = {
   parked?: Record<string, Household[]>;
 };
 
-const STORAGE_KEY = 'numa-shared/state/v1';
+type PersistedState = Omit<State, 'recent'>;
 
-const initial: State = {
+type OpResult = { next: PersistedState; changed: boolean };
+type SyncOp = {
+  readonly id: number;
+  readonly setsActive?: boolean;
+  apply(base: PersistedState): OpResult;
+};
+
+const STORAGE_KEY = 'numa-shared/state/v1';
+const STORAGE_FAILURE_MESSAGE = 'Couldn’t save on this phone. Free up some space, then try again.';
+
+const initialPersisted: PersistedState = {
   version: 1,
   households: [],
   activeId: null,
   prefs: { hideAmounts: false, appearance: 'system', notifications: true },
   locked: false,
+};
+
+const initial: State = {
+  ...initialPersisted,
   recent: [],
 };
 
+let committed: PersistedState = initialPersisted;
 let state: State = initial;
 let hydrated = false;
 const listeners = new Set<() => void>();
+
+let pendingOps: SyncOp[] = [];
+let opSeq = 1;
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notify() {
   for (const l of listeners) l();
 }
 
-function emit() {
+function toPersisted(s: State): PersistedState {
+  const { recent: _recent, ...rest } = s;
+  return rest;
+}
+
+function serialize(p: PersistedState): string {
+  return JSON.stringify(p);
+}
+
+function parsePersisted(raw: string | null): PersistedState | null {
+  if (!raw) return null;
+  try {
+    const saved = JSON.parse(raw) as Partial<PersistedState>;
+    if (saved.version !== 1 || !Array.isArray(saved.households)) return null;
+    return {
+      version: 1,
+      households: saved.households,
+      activeId: saved.activeId ?? null,
+      prefs: { ...initialPersisted.prefs, ...(saved.prefs ?? {}) },
+      locked: !!saved.locked,
+      ...(saved.parked ? { parked: saved.parked } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readDisk(): Promise<PersistedState> {
+  try {
+    return parsePersisted(await AsyncStorage.getItem(STORAGE_KEY)) ?? initialPersisted;
+  } catch {
+    // A broken saved state must never block the app; fall back to empty.
+    return initialPersisted;
+  }
+}
+
+function makeOp(apply: (base: PersistedState) => OpResult, setsActive = false): SyncOp {
+  return { id: opSeq++, setsActive, apply };
+}
+
+function dropOps(batch: readonly SyncOp[]) {
+  if (!batch.length) return;
+  const ids = new Set(batch.map((o) => o.id));
+  pendingOps = pendingOps.filter((o) => !ids.has(o.id));
+}
+
+function clearDrainTimer() {
+  if (drainTimer !== null) {
+    clearTimeout(drainTimer);
+    drainTimer = null;
+  }
+}
+
+function applyOps(base: PersistedState, ops: readonly SyncOp[]): { next: PersistedState; changed: boolean; setsActive: boolean } {
+  let cur = base;
+  let changed = false;
+  let setsActive = false;
+  for (const op of ops) {
+    try {
+      const res = op.apply(cur);
+      if (res.changed) {
+        cur = res.next;
+        changed = true;
+        if (op.setsActive) setsActive = true;
+      }
+    } catch {
+      // A queued structural op (e.g. setGroups) became invalid on fresh disk state; skip cleanly.
+    }
+  }
+  return { next: cur, changed, setsActive };
+}
+
+function projectState(
+  base: PersistedState,
+  ops: readonly SyncOp[],
+  currentActiveId: ID | null,
+  currentRecent: State['recent'],
+  preserveActive: boolean,
+): State {
+  const applied = applyOps(base, ops);
+  const visible = partitionByAccount(applied.next, account).next;
+  const keepLocalActive = preserveActive && !applied.setsActive && currentActiveId !== null
+    && visible.households.some((h) => h.id === currentActiveId);
+  const activeId = keepLocalActive
+    ? currentActiveId
+    : applied.setsActive
+      ? visible.activeId
+      : visible.activeId !== null && visible.households.some((h) => h.id === visible.activeId)
+        ? visible.activeId
+        : (visible.households[0]?.id ?? null);
+  const validIds = new Set(visible.households.map((h) => h.id));
+  const recent = currentRecent.filter((r) => validIds.has(r.householdId));
+  return { ...visible, activeId, recent };
+}
+
+function scheduleDrain() {
+  if (!hydrated || drainTimer !== null || pendingOps.length === 0) return;
+  drainTimer = setTimeout(() => {
+    drainTimer = null;
+    void drainPending(false);
+  }, 0);
+}
+
+/**
+ * Drains queued synchronous-API mutations as one serialized Read-Modify-Write inside the storage lock.
+ * On storage write failure, rolls back both storage and memory cleanly so nothing unpersisted leaks.
+ */
+async function drainPending(rethrow: boolean): Promise<void> {
+  clearDrainTimer();
+  let shouldNotify = false;
+  let shouldReschedule = false;
+  let writeError: unknown = null;
+  await withStorageLock(async () => {
+    const batch = pendingOps.slice();
+    if (!batch.length) return;
+    const freshDisk = await readDisk();
+    const applied = applyOps(freshDisk, batch);
+    if (!applied.changed) {
+      dropOps(batch);
+      committed = freshDisk;
+      state = projectState(committed, pendingOps, state.activeId, state.recent, !applied.setsActive);
+      shouldNotify = true;
+      shouldReschedule = pendingOps.length > 0;
+      return;
+    }
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, serialize(applied.next));
+    } catch (err) {
+      // Roll back the failed batch from memory so no unpersisted mutation leaks.
+      dropOps(batch);
+      committed = freshDisk;
+      state = projectState(committed, pendingOps, state.activeId, state.recent, true);
+      shouldNotify = true;
+      writeError = err;
+      return;
+    }
+    dropOps(batch);
+    committed = applied.next;
+    state = projectState(committed, pendingOps, state.activeId, state.recent, !applied.setsActive);
+    shouldNotify = true;
+    shouldReschedule = pendingOps.length > 0;
+  });
+  if (shouldNotify) notify();
+  if (shouldReschedule) scheduleDrain();
+  if (writeError) {
+    if (rethrow) throw writeError;
+    showToast(STORAGE_FAILURE_MESSAGE);
+  }
+}
+
+/** Flushes all queued writes inside the storage lock; resolves once durable on disk. */
+export function flushPersistence(): Promise<void> {
+  return drainPending(true);
+}
+
+function enqueueOp(op: SyncOp): boolean {
+  const res = op.apply(toPersisted(state));
+  if (!res.changed) return false;
+  if (!hydrated) {
+    committed = res.next;
+    state = projectState(committed, [], state.activeId, state.recent, !op.setsActive);
+    notify();
+    return true;
+  }
+  pendingOps.push(op);
+  state = projectState(committed, pendingOps, state.activeId, state.recent, !op.setsActive);
   notify();
-  schedulePersist();
-}
-
-// Writes go through one queue, in order, so an older snapshot can never land after a newer one.
-let writeQueue: Promise<void> = Promise.resolve();
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-
-const snapshot = () => {
-  const { recent: _recent, ...rest } = state;
-  return JSON.stringify(rest);
-};
-
-/** Writes the current state to the device now; resolves once it is on disk. */
-function persistNow(): Promise<void> {
-  if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-  const data = snapshot();
-  const write = writeQueue.catch(() => {}).then(() => AsyncStorage.setItem(STORAGE_KEY, data));
-  writeQueue = write;
-  return write;
-}
-
-export const flushPersistence = persistNow;
-
-/** Background changes (preferences, sync, seen marks) are batched; a failure is still shown. */
-function schedulePersist() {
-  if (!hydrated) return;
-  if (persistTimer) clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
-  }, 150);
+  scheduleDrain();
+  return true;
 }
 
 export async function hydrate(): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<State>;
-      if (saved.version === 1 && Array.isArray(saved.households)) {
-        state = { ...initial, ...saved, recent: [] } as State;
+  clearDrainTimer();
+  pendingOps = [];
+  await withStorageLock(async () => {
+    const freshDisk = await readDisk();
+    const partitioned = partitionByAccount(freshDisk, account);
+    let nextCommitted = partitioned.next;
+    if (partitioned.changed) {
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, serialize(partitioned.next));
+      } catch {
+        // Storage failure during hydration must never block launching the app.
+        nextCommitted = freshDisk;
       }
     }
-  } catch {
-    // A broken saved state must never block the app; start empty.
-  }
-  hydrated = true;
-  applyAccount();
+    committed = nextCommitted;
+    state = projectState(partitioned.next, [], null, [], false);
+    hydrated = true;
+  });
   notify();
 }
 
-// On the web, two tabs share one saved state. When the other tab saves, take its version, so this
-// tab's next save can't write over what was added there. Changes this tab hasn't saved yet (a save
-// is pending) are kept: events are append-only, so the two lists are joined by id.
+/** Reads the latest persisted snapshot inside the storage lock without writing. */
+export async function refreshFromStorage(): Promise<void> {
+  if (!hydrated) return;
+  let shouldNotify = false;
+  await withStorageLock(async () => {
+    const freshDisk = await readDisk();
+    const nextState = projectState(freshDisk, pendingOps, state.activeId, state.recent, true);
+    const same = serialize(freshDisk) === serialize(committed)
+      && JSON.stringify(nextState) === JSON.stringify(state);
+    committed = freshDisk;
+    state = nextState;
+    shouldNotify = !same;
+  });
+  if (shouldNotify) notify();
+}
+
+// On the web, two tabs share one saved state. When another tab writes, re-read the latest
+// snapshot inside the storage lock so stale storage events can never overwrite newer writes.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined') {
   window.addEventListener('storage', (e) => {
-    if (e.key !== STORAGE_KEY || !e.newValue || !hydrated) return;
-    let saved: Partial<State>;
-    try { saved = JSON.parse(e.newValue) as Partial<State>; } catch { return; }
-    if (saved.version !== 1 || !Array.isArray(saved.households)) return;
-    const pending = persistTimer !== null;
-    const join = (theirs: Household): Household => {
-      const mine = state.households.find((h) => h.id === theirs.id);
-      if (!pending || !mine) return theirs;
-      const known = new Set(theirs.events.map((ev) => ev.id));
-      const extra = mine.events.filter((ev) => !known.has(ev.id));
-      return extra.length ? { ...theirs, events: [...theirs.events, ...extra] } : theirs;
-    };
-    const households = saved.households.map(join);
-    if (pending) households.push(...state.households.filter((h) => !saved.households!.some((x) => x.id === h.id)));
-    // Each tab keeps showing the household it was on, so a screen mid-setup isn't swapped out under it.
-    const activeId = households.some((h) => h.id === state.activeId) ? state.activeId : saved.activeId ?? null;
-    state = { ...initial, ...saved, households, activeId, recent: state.recent } as State;
-    notify();
-    if (pending) schedulePersist();
-    applyAccount();
+    if ((e.key !== STORAGE_KEY && e.key !== null) || !hydrated) return;
+    void refreshFromStorage();
   });
 }
 
@@ -143,6 +303,40 @@ let account: string | null | undefined;
 
 const ownerOf = (h: Household) => h.sync?.accountId ?? UNKNOWN_ACCOUNT;
 
+function partitionByAccount(base: PersistedState, acct: string | null | undefined): OpResult {
+  if (acct === undefined) return { next: base, changed: false };
+  const parked: Record<string, Household[]> = {};
+  for (const [k, list] of Object.entries(base.parked ?? {})) parked[k] = [...list];
+  const visible: Household[] = [];
+  const pool = [...base.households, ...(acct ? parked[acct] ?? [] : [])];
+  if (acct) delete parked[acct];
+  const seenIds = new Set<ID>();
+  for (const h of pool) {
+    if (seenIds.has(h.id)) continue;
+    seenIds.add(h.id);
+    if (!h.sync) { visible.push(h); continue; }
+    // A copy from before households recorded their account, shown under the session that was
+    // already signed in, is that account's.
+    const owner: string = ownerOf(h) === UNKNOWN_ACCOUNT && acct && base.households.includes(h) ? acct : ownerOf(h);
+    const kept = owner === h.sync.accountId ? h : { ...h, sync: { ...h.sync, accountId: owner === UNKNOWN_ACCOUNT ? undefined : owner } };
+    if (owner === acct) visible.push(kept);
+    else (parked[owner] ??= []).push(kept);
+  }
+  const prevParked = base.parked ?? {};
+  const parkedKeys = Object.keys(parked);
+  const unchanged = visible.length === base.households.length
+    && visible.every((h, i) => h === base.households[i])
+    && parkedKeys.length === Object.keys(prevParked).length
+    && parkedKeys.every((k) => {
+      const a = parked[k];
+      const b = prevParked[k];
+      return !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+    });
+  if (unchanged) return { next: base, changed: false };
+  const activeId = visible.some((h) => h.id === base.activeId) ? base.activeId : (visible[0]?.id ?? null);
+  return { next: { ...base, households: visible, parked, activeId }, changed: true };
+}
+
 /**
  * Shows the shared households of `accountId` (null: signed out or the session expired) and parks
  * every other account's, so one person's households never show under another's sign-in.
@@ -150,60 +344,44 @@ const ownerOf = (h: Household) => h.sync?.accountId ?? UNKNOWN_ACCOUNT;
  */
 export function showAccount(accountId: string | null) {
   account = accountId;
-  if (hydrated) applyAccount();
-}
-
-function applyAccount() {
-  if (account === undefined) return;
-  const parked: Record<string, Household[]> = {};
-  for (const [k, list] of Object.entries(state.parked ?? {})) parked[k] = [...list];
-  const visible: Household[] = [];
-  const pool = [...state.households, ...(account ? parked[account] ?? [] : [])];
-  if (account) delete parked[account];
-  for (const h of pool) {
-    if (!h.sync) { visible.push(h); continue; }
-    // A copy from before households recorded their account, shown under the session that was
-    // already signed in, is that account's.
-    const owner: string = ownerOf(h) === UNKNOWN_ACCOUNT && account && state.households.includes(h) ? account : ownerOf(h);
-    const kept = owner === h.sync.accountId ? h : { ...h, sync: { ...h.sync, accountId: owner === UNKNOWN_ACCOUNT ? undefined : owner } };
-    if (owner === account) visible.push(kept);
-    else (parked[owner] ??= []).push(kept);
-  }
-  const unchanged = visible.length === state.households.length && visible.every((h, i) => h === state.households[i])
-    && Object.keys(parked).length === Object.keys(state.parked ?? {}).length;
-  if (unchanged) return;
-  const activeId = visible.some((h) => h.id === state.activeId) ? state.activeId : (visible[0]?.id ?? null);
-  set({ ...state, households: visible, parked, activeId });
+  if (!hydrated) return;
+  enqueueOp(makeOp((base) => partitionByAccount(base, accountId)));
 }
 
 /** Sign-out: removes an account's shared households from this device, shown or parked. */
 export function forgetAccount(accountId: string) {
-  const parked = { ...state.parked };
-  delete parked[accountId];
-  const rest = state.households.filter((h) => !h.sync || (h.sync.accountId ?? accountId) !== accountId);
-  const keptIds = new Set(rest.map((h) => h.id));
-  set({
-    ...state,
-    parked,
-    households: rest,
-    recent: state.recent.filter((r) => keptIds.has(r.householdId)),
-    activeId: rest.some((h) => h.id === state.activeId) ? state.activeId : (rest[0]?.id ?? null),
-  });
+  enqueueOp(makeOp((base) => {
+    const parked = { ...base.parked };
+    const hadParked = accountId in parked;
+    delete parked[accountId];
+    const rest = base.households.filter((h) => !h.sync || (h.sync.accountId ?? accountId) !== accountId);
+    if (!hadParked && rest.length === base.households.length) return { next: base, changed: false };
+    const activeId = rest.some((h) => h.id === base.activeId) ? base.activeId : (rest[0]?.id ?? null);
+    return { next: { ...base, parked, households: rest, activeId }, changed: true };
+  }));
 }
 
 /** For the sync runtime: legacy copies the server confirms as this account's come back into view. */
 export function claimParked(accountId: string, potIds: ID[]) {
-  const unknown = state.parked?.[UNKNOWN_ACCOUNT] ?? [];
-  const mine = unknown.filter((h) => potIds.includes(h.id));
-  if (!mine.length || account !== accountId) return;
-  const parked = { ...state.parked, [UNKNOWN_ACCOUNT]: unknown.filter((h) => !potIds.includes(h.id)) };
-  const claimed = mine.map((h) => ({ ...h, sync: { ...h.sync!, accountId } }));
-  set({ ...state, parked, households: [...state.households, ...claimed], activeId: state.activeId ?? claimed[0].id });
-}
-
-function set(next: State) {
-  state = next;
-  emit();
+  if (account !== accountId || !potIds.length) return;
+  const ids = new Set(potIds);
+  enqueueOp(makeOp((base) => {
+    if (account !== accountId) return { next: base, changed: false };
+    const unknown = base.parked?.[UNKNOWN_ACCOUNT] ?? [];
+    const mine = unknown.filter((h) => ids.has(h.id));
+    if (!mine.length) return { next: base, changed: false };
+    const parked = { ...base.parked, [UNKNOWN_ACCOUNT]: unknown.filter((h) => !ids.has(h.id)) };
+    const claimed = mine.map((h) => ({ ...h, sync: { ...h.sync!, accountId } }));
+    return {
+      next: {
+        ...base,
+        parked,
+        households: [...base.households, ...claimed],
+        activeId: base.activeId ?? claimed[0].id,
+      },
+      changed: true,
+    };
+  }));
 }
 
 export function getState() { return state; }
@@ -237,6 +415,22 @@ export const groupOfPerson = (h: Household, personId: ID) => groupById(h, person
 
 // ---------- household lifecycle ----------
 
+function replaceHousehold(base: PersistedState, id: ID, nextH: Household): PersistedState {
+  return { ...base, households: base.households.map((h) => (h.id === id ? nextH : h)) };
+}
+
+function mergeSeen(existing: Household['seen'], incoming: Household['seen'], events: readonly LedgerEvent[]): Household['seen'] {
+  const valid = new Set(events.map((e) => e.id));
+  const merged: Household['seen'] = {};
+  for (const [eid, by] of Object.entries(existing)) {
+    if (valid.has(eid)) merged[eid] = { ...by };
+  }
+  for (const [eid, by] of Object.entries(incoming)) {
+    merged[eid] = { ...(merged[eid] ?? {}), ...by };
+  }
+  return merged;
+}
+
 export type NewHouseholdInput = { name: string; currency: string; youName: string; others: string[] };
 
 export function createHousehold(input: NewHouseholdInput): ID {
@@ -257,49 +451,77 @@ export function createHousehold(input: NewHouseholdInput): ID {
     id: newId('h'), name: input.name.trim() || 'Our place', currency: input.currency, createdAt: now,
     people, groups, youId, events: [], seen: {}, inviteCode: inviteCode(),
   };
-  set({ ...state, households: [...state.households, h], activeId: h.id, locked: false });
+  enqueueOp(makeOp((base) => ({
+    next: { ...base, households: [...base.households.filter((x) => x.id !== h.id), h], activeId: h.id, locked: false },
+    changed: true,
+  }), true));
   return h.id;
 }
 
 export function loadSample(): ID {
   const h = sampleHousehold(Date.now());
-  const others = state.households.filter((x) => x.id !== h.id);
-  set({ ...state, households: [...others, h], activeId: h.id, locked: false });
+  enqueueOp(makeOp((base) => ({
+    next: { ...base, households: [...base.households.filter((x) => x.id !== h.id), h], activeId: h.id, locked: false },
+    changed: true,
+  }), true));
   return h.id;
 }
 
-export function switchHousehold(id: ID) { set({ ...state, activeId: id, locked: false }); }
-
-function updateHousehold(id: ID, fn: (h: Household) => Household) {
-  set({ ...state, households: state.households.map((h) => (h.id === id ? fn(h) : h)) });
+export function switchHousehold(id: ID) {
+  enqueueOp(makeOp((base) => {
+    if (base.activeId === id && !base.locked) return { next: base, changed: false };
+    return { next: { ...base, activeId: id, locked: false }, changed: true };
+  }, true));
 }
 
-export function renameHousehold(id: ID, name: string) { updateHousehold(id, (h) => ({ ...h, name })); }
+export function renameHousehold(id: ID, name: string) {
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen || h.name === name) return { next: base, changed: false };
+    return { next: replaceHousehold(base, id, { ...h, name }), changed: true };
+  }));
+}
 
 /** For the sync runtime: replace (or add) a household as the server shaped it. */
 export function putHousehold(h: Household) {
-  // A sync that finishes after its account signed out must not bring the household back into view.
-  if (h.sync?.accountId && account !== undefined && h.sync.accountId !== account) {
-    const list = (state.parked?.[h.sync.accountId] ?? []).filter((x) => x.id !== h.id);
-    set({ ...state, parked: { ...state.parked, [h.sync.accountId]: [...list, h] } });
-    return;
-  }
-  const exists = state.households.some((x) => x.id === h.id);
-  set({
-    ...state,
-    households: exists ? state.households.map((x) => (x.id === h.id ? h : x)) : [...state.households, h],
-    activeId: state.activeId ?? h.id,
-  });
+  const capturedAccount = account;
+  enqueueOp(makeOp((base) => {
+    // A sync that finishes after its account signed out must not bring the household back into view.
+    if (h.sync?.accountId && capturedAccount !== undefined && h.sync.accountId !== capturedAccount) {
+      const list = (base.parked?.[h.sync.accountId] ?? []).filter((x) => x.id !== h.id);
+      return {
+        next: { ...base, parked: { ...base.parked, [h.sync.accountId]: [...list, h] } },
+        changed: true,
+      };
+    }
+    const existing = base.households.find((x) => x.id === h.id);
+    const merged: Household = existing ? { ...h, seen: mergeSeen(existing.seen, h.seen, h.events) } : h;
+    return {
+      next: {
+        ...base,
+        households: existing
+          ? base.households.map((x) => (x.id === h.id ? merged : x))
+          : [...base.households, merged],
+        activeId: base.activeId ?? h.id,
+      },
+      changed: true,
+    };
+  }));
 }
 
 export function removeHousehold(id: ID) {
-  const rest = state.households.filter((h) => h.id !== id);
-  set({
-    ...state,
-    households: rest,
-    recent: state.recent.filter((r) => r.householdId !== id),
-    activeId: state.activeId === id ? (rest[0]?.id ?? null) : state.activeId,
-  });
+  enqueueOp(makeOp((base) => {
+    if (!base.households.some((h) => h.id === id)) return { next: base, changed: false };
+    const rest = base.households.filter((h) => h.id !== id);
+    return {
+      next: {
+        ...base,
+        households: rest,
+        activeId: base.activeId === id ? (rest[0]?.id ?? null) : base.activeId,
+      },
+      changed: true,
+    };
+  }, true));
 }
 
 /**
@@ -309,21 +531,32 @@ export function removeHousehold(id: ID) {
 export const currencyLocked = (h: Household) => h.events.length > 0 || !!h.sync;
 
 export function setCurrency(id: ID, currency: string) {
-  updateHousehold(id, (h) => (currencyLocked(h) ? h : { ...h, currency }));
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen || currencyLocked(h) || h.currency === currency) return { next: base, changed: false };
+    return { next: replaceHousehold(base, id, { ...h, currency }), changed: true };
+  }));
 }
 
 export function hasFinancialHistory(h: Household) { return h.events.length > 0; }
 
 /** Regroup people. Allowed only before the first financial record (core contract). */
 export function setGroups(id: ID, groups: { memberIds: ID[] }[]) {
-  updateHousehold(id, (h) => regroup(h, groups));
+  const arrangement = groups.map((g) => ({
+    memberIds: [...g.memberIds],
+    fallbackGroupId: newId('g'),
+    fallbackServerGroupId: newId('sg'),
+  }));
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen) return { next: base, changed: false };
+    return { next: replaceHousehold(base, id, regroupWithIds(h, arrangement)), changed: true };
+  }));
 }
 
-/**
- * The household with people arranged into `groups` (one to `maxGroupSize()` people each). A one-person group is
- * keyed by that person's settlement unit; a shared group keeps its ids while it holds the same people.
- */
-export function regroup(h: Household, groups: { memberIds: ID[] }[]): Household {
+type GroupWithFallbackIds = { memberIds: ID[]; fallbackGroupId?: ID; fallbackServerGroupId?: ID };
+
+function regroupWithIds(h: Household, groups: GroupWithFallbackIds[]): Household {
   if (hasFinancialHistory(h)) throw new Error('Groups are fixed once money is recorded.');
   const kept = groups.filter((g) => g.memberIds.length).slice(0, MAX_GROUPS);
   if (kept.some((g) => g.memberIds.length > maxGroupSize())) throw new Error(`A group is up to ${maxGroupSize()} people.`);
@@ -335,15 +568,23 @@ export function regroup(h: Household, groups: { memberIds: ID[] }[]): Household 
     used.add(color);
     if (g.memberIds.length === 1) {
       const person = h.people.find((p) => p.id === g.memberIds[0]);
-      return { id: person?.unitId ?? before?.id ?? newId('g'), color, memberIds: g.memberIds };
+      return { id: person?.unitId ?? before?.id ?? g.fallbackGroupId ?? newId('g'), color, memberIds: g.memberIds };
     }
     const samePair = h.groups.find((old) => old.memberIds.length > 1 && old.memberIds.length === g.memberIds.length && g.memberIds.every((m) => old.memberIds.includes(m)));
     return samePair
-      ? { id: samePair.id, serverGroupId: samePair.serverGroupId ?? newId('sg'), color, memberIds: g.memberIds }
-      : { id: newId('g'), serverGroupId: newId('sg'), color, memberIds: g.memberIds };
+      ? { id: samePair.id, serverGroupId: samePair.serverGroupId ?? g.fallbackServerGroupId ?? newId('sg'), color, memberIds: g.memberIds }
+      : { id: g.fallbackGroupId ?? newId('g'), serverGroupId: g.fallbackServerGroupId ?? newId('sg'), color, memberIds: g.memberIds };
   });
   const people = h.people.map((p) => ({ ...p, groupId: next.find((g) => g.memberIds.includes(p.id))!.id }));
   return { ...h, groups: next, people };
+}
+
+/**
+ * The household with people arranged into `groups` (one to `maxGroupSize()` people each). A one-person group is
+ * keyed by that person's settlement unit; a shared group keeps its ids while it holds the same people.
+ */
+export function regroup(h: Household, groups: { memberIds: ID[] }[]): Household {
+  return regroupWithIds(h, groups);
 }
 
 /** Someone added by mistake can go while they haven't joined and no record mentions them. */
@@ -357,8 +598,9 @@ export function canRemovePerson(h: Household, personId: ID): boolean {
 
 /** Removes a person from a household that lives only on this device. */
 export function removePerson(id: ID, personId: ID) {
-  updateHousehold(id, (h) => {
-    if (!canRemovePerson(h, personId)) return h;
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen || !canRemovePerson(h, personId)) return { next: base, changed: false };
     const groups = h.groups
       .map((g) => {
         if (!g.memberIds.includes(personId)) return g;
@@ -371,32 +613,44 @@ export function removePerson(id: ID, personId: ID) {
       .filter((g) => g.memberIds.length > 0);
     const people = h.people.filter((p) => p.id !== personId)
       .map((p) => ({ ...p, groupId: groups.find((g) => g.memberIds.includes(p.id))!.id }));
-    return { ...h, people, groups };
-  });
+    return { next: replaceHousehold(base, id, { ...h, people, groups }), changed: true };
+  }));
 }
 
 export function setGroupColor(id: ID, groupId: ID, color: Group['color']) {
-  updateHousehold(id, (h) => {
-    if (h.groups.some((g) => g.id !== groupId && g.color === color)) return h;
-    return { ...h, groups: h.groups.map((g) => (g.id === groupId ? { ...g, color } : g)) };
-  });
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen) return { next: base, changed: false };
+    const target = h.groups.find((g) => g.id === groupId);
+    if (!target || target.color === color || h.groups.some((g) => g.id !== groupId && g.color === color)) {
+      return { next: base, changed: false };
+    }
+    return {
+      next: replaceHousehold(base, id, { ...h, groups: h.groups.map((g) => (g.id === groupId ? { ...g, color } : g)) }),
+      changed: true,
+    };
+  }));
 }
 
 export function addPerson(id: ID, name: string): ID | null {
-  let pid: ID | null = null;
-  updateHousehold(id, (h) => {
-    if (h.groups.length >= MAX_GROUPS) return h;
+  const pid = newId('p');
+  const gid = newId('g');
+  const trimmed = name.trim();
+  const applied = enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === id);
+    if (!h || h.sync?.frozen || h.groups.length >= MAX_GROUPS || h.people.some((p) => p.id === pid)) {
+      return { next: base, changed: false };
+    }
     const used = new Set(h.groups.map((g) => g.color));
     const color = GROUP_COLORS.find((c) => !used.has(c))!;
-    const gid = newId('g');
-    pid = newId('p');
-    return {
+    const nextH: Household = {
       ...h,
       groups: [...h.groups, { id: gid, color, memberIds: [pid] }],
-      people: [...h.people, { id: pid, name: name.trim(), groupId: gid, joined: false, unitId: gid }],
+      people: [...h.people, { id: pid, name: trimmed, groupId: gid, joined: false, unitId: gid }],
     };
-  });
-  return pid;
+    return { next: replaceHousehold(base, id, nextH), changed: true };
+  }));
+  return applied ? pid : null;
 }
 
 // ---------- ledger writes ----------
@@ -405,46 +659,89 @@ export class SaveError extends Error {}
 export const FROZEN_HISTORY_MESSAGE = 'This household is read-only. You can still view its history.';
 
 /**
- * Appends a validated event and resolves only once it is written to the device. If the write
- * fails, the event is taken back out and a SaveError is thrown, so nothing is ever reported as
- * saved that a restart would lose.
+ * Appends a validated event inside the storage lock against the latest persisted household state,
+ * writing to disk BEFORE committing to memory and resolving. If the write fails, both storage and
+ * memory stay cleanly rolled back and a SaveError is thrown.
  */
-async function append(householdId: ID, event: LedgerEvent, label: string): Promise<ID> {
-  const h = state.households.find((x) => x.id === householdId);
-  if (!h) throw new SaveError('Household not found.');
-  // The current membership wins over a draft opened before the archive arrived.
-  // Refuse before validation, persistence, balance changes or success/Undo feedback.
-  if (h.sync?.frozen) throw new SaveError(FROZEN_HISTORY_MESSAGE);
-  const stamped = stamp(event);
-  const nextH: Household = { ...h, events: [...h.events, stamped] };
-  const nextLedger = reduce(nextH);
-  ledgerCache.set(nextH, nextLedger);
-  state = { ...state, households: state.households.map((x) => (x.id === householdId ? nextH : x)) };
-  notify();
+async function append(
+  householdId: ID,
+  buildEvent: (h: Household) => LedgerEvent,
+  label: string,
+): Promise<ID> {
+  clearDrainTimer();
+  let shouldNotify = false;
+  let shouldRescheduleDrain = false;
   try {
-    await persistNow();
-  } catch {
-    state = { ...state, households: state.households.map((x) => (x.id === householdId ? { ...x, events: x.events.filter((e) => e.id !== event.id) } : x)) };
-    notify();
-    throw new SaveError('Couldn’t save on this phone. Free up some space, then try again.');
+    return await withStorageLock(async () => {
+      const batch = pendingOps.slice();
+      const freshDisk = await readDisk();
+      const base = applyOps(freshDisk, batch).next;
+      const visible = partitionByAccount(base, account).next;
+      const h = visible.households.find((x) => x.id === householdId);
+      if (!h) {
+        committed = freshDisk;
+        state = projectState(freshDisk, pendingOps, state.activeId, state.recent, true);
+        shouldNotify = true;
+        shouldRescheduleDrain = pendingOps.length > 0;
+        throw new SaveError('Household not found.');
+      }
+      // The current membership wins over a draft opened before the archive arrived.
+      // Refuse before validation, persistence, balance changes or success/Undo feedback.
+      if (h.sync?.frozen) {
+        committed = freshDisk;
+        state = projectState(freshDisk, pendingOps, state.activeId, state.recent, true);
+        shouldNotify = true;
+        shouldRescheduleDrain = pendingOps.length > 0;
+        throw new SaveError(FROZEN_HISTORY_MESSAGE);
+      }
+      let stamped: LedgerEvent;
+      let nextH: Household;
+      let nextLedger: ReturnType<typeof reduce>;
+      try {
+        stamped = stamp(buildEvent(h));
+        nextH = { ...h, events: [...h.events, stamped] };
+        nextLedger = reduce(nextH);
+      } catch (err) {
+        shouldRescheduleDrain = pendingOps.length > 0;
+        throw err;
+      }
+      const nextPersisted: PersistedState = {
+        ...visible,
+        households: visible.households.map((x) => (x.id === householdId ? nextH : x)),
+      };
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, serialize(nextPersisted));
+      } catch {
+        throw new SaveError(STORAGE_FAILURE_MESSAGE);
+      }
+      ledgerCache.set(nextH, nextLedger);
+      dropOps(batch);
+      committed = nextPersisted;
+      const nextRecent = [...state.recent.slice(-9), { eventId: stamped.id, householdId, at: stamped.at, label }];
+      state = projectState(committed, pendingOps, state.activeId, nextRecent, true);
+      shouldNotify = true;
+      shouldRescheduleDrain = pendingOps.length > 0;
+      return stamped.id;
+    });
+  } finally {
+    if (shouldNotify) notify();
+    if (shouldRescheduleDrain) scheduleDrain();
   }
-  // Only now is it saved: show it in the undo lane.
-  state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: event.at, label }] };
-  notify();
-  return event.id;
 }
 
-const base = (h: Household) => ({ id: newId('e'), at: Date.now(), by: h.youId });
+const baseEvent = (h: Household) => ({ id: newId('e'), at: Date.now(), by: h.youId });
 
 export function addExpense(h: Household, content: ExpenseContent, label: string) {
-  return append(h.id, { ...base(h), kind: 'expenseAdded', recordId: newId('r'), content }, label);
+  return append(h.id, (fresh) => ({ ...baseEvent(fresh), kind: 'expenseAdded', recordId: newId('r'), content }), label);
 }
 
 export function reviseExpense(h: Household, recordId: ID, content: ExpenseContent, reason: string | undefined, label: string) {
-  // The edit replaces the revision currently applied: the latest one for this record.
-  const head = [...h.events].reverse().find((e) => e.recordId === recordId && (e.kind === 'expenseAdded' || e.kind === 'expenseRevised'));
-  const basis = head ? { kind: 'parent' as const, parentEventId: head.id } : undefined;
-  return append(h.id, { ...base(h), kind: 'expenseRevised', recordId, content, reason, basis }, label);
+  return append(h.id, (fresh) => {
+    // The edit replaces the revision currently applied: the latest one for this record.
+    const head = [...fresh.events].reverse().find((e) => e.recordId === recordId && (e.kind === 'expenseAdded' || e.kind === 'expenseRevised'));
+    const basis = head ? { kind: 'parent' as const, parentEventId: head.id } : undefined;
+    return { ...baseEvent(fresh), kind: 'expenseRevised', recordId, content, reason, basis };
+  }, label);
 }
 
 /**
@@ -452,80 +749,150 @@ export function reviseExpense(h: Household, recordId: ID, content: ExpenseConten
  * newest other standing version, the way the server resolves contests.
  */
 export function keepVersion(h: Household, recordId: ID, keepEventId: ID, label: string) {
-  const r = ledgerOf(h).byId[recordId];
-  if (!r?.contested?.includes(keepEventId)) throw new SaveError('Someone already settled this.');
-  const other = [...r.contested].reverse().find((x) => x !== keepEventId)!;
-  const [firstEventId, secondEventId] = [keepEventId, other].sort();
-  const content = r.revisions.find((v) => v.eventId === keepEventId)!.content;
-  const basis = { kind: 'resolution' as const, firstEventId, secondEventId };
-  return r.kind === 'opening'
-    ? append(h.id, { ...base(h), kind: 'openingRevised', recordId, content: content as OpeningContent, basis }, label)
-    : append(h.id, { ...base(h), kind: 'expenseRevised', recordId, content: content as ExpenseContent, basis }, label);
+  return append(h.id, (fresh) => {
+    const r = ledgerOf(fresh).byId[recordId];
+    if (!r?.contested?.includes(keepEventId)) throw new SaveError('Someone already settled this.');
+    const other = [...r.contested].reverse().find((x) => x !== keepEventId)!;
+    const [firstEventId, secondEventId] = [keepEventId, other].sort();
+    const content = r.revisions.find((v) => v.eventId === keepEventId)!.content;
+    const basis = { kind: 'resolution' as const, firstEventId, secondEventId };
+    return r.kind === 'opening'
+      ? { ...baseEvent(fresh), kind: 'openingRevised', recordId, content: content as OpeningContent, basis }
+      : { ...baseEvent(fresh), kind: 'expenseRevised', recordId, content: content as ExpenseContent, basis };
+  }, label);
 }
 
 export function recordSettlement(h: Household, content: SettlementContent, label: string) {
-  return append(h.id, { ...base(h), kind: 'settlementRecorded', recordId: newId('r'), content }, label);
+  return append(h.id, (fresh) => ({ ...baseEvent(fresh), kind: 'settlementRecorded', recordId: newId('r'), content }), label);
 }
 
 export function flagSettlement(h: Household, recordId: ID, reason?: string) {
-  return append(h.id, { ...base(h), kind: 'settlementFlagged', recordId, reason }, 'Repayment flagged');
+  return append(h.id, (fresh) => ({ ...baseEvent(fresh), kind: 'settlementFlagged', recordId, reason }), 'Repayment flagged');
 }
 
 export function setOpeningBalance(h: Household, entries: OpeningEntry[], note?: string) {
-  return append(h.id, {
-    ...base(h), kind: 'openingBalanceSet', recordId: newId('r'), content: { entries, note, date: todayISO() },
-  }, 'Opening balance');
+  return append(h.id, (fresh) => ({
+    ...baseEvent(fresh), kind: 'openingBalanceSet', recordId: newId('r'), content: { entries, note, date: todayISO() },
+  }), 'Opening balance');
 }
 
 export function voidRecord(h: Household, recordId: ID, reason: string, label: string) {
-  return append(h.id, { ...base(h), kind: 'recordVoided', recordId, reason }, label);
+  return append(h.id, (fresh) => ({ ...baseEvent(fresh), kind: 'recordVoided', recordId, reason }), label);
 }
 
 export function restoreRecord(h: Household, recordId: ID, label: string) {
-  return append(h.id, { ...base(h), kind: 'recordRestored', recordId }, label);
+  return append(h.id, (fresh) => ({ ...baseEvent(fresh), kind: 'recordRestored', recordId }), label);
 }
 
-/** Undo removes an event only while it is inside its window and has not been shared. */
-export function undo(eventId: ID): boolean {
-  const r = state.recent.find((x) => x.eventId === eventId);
-  if (!r) return false;
-  const h = state.households.find((x) => x.id === r.householdId);
-  const ev = h?.events.find((e) => e.id === eventId);
-  if (!h || !ev || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
-  const next = { ...h, events: h.events.filter((e) => e.id !== eventId) };
-  set({
-    ...state,
-    households: state.households.map((x) => (x.id === h.id ? next : x)),
-    recent: state.recent.filter((x) => x.eventId !== eventId),
-  });
-  // An undo must stick even if the app closes right away.
-  persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
-  return true;
+/**
+ * Durably removes an event inside the storage lock only while it is inside its undo window
+ * and has not been shared. Throws SaveError if storage write fails so the entry remains intact
+ * in both memory and disk and can be retried immediately.
+ */
+export async function undo(eventId: ID): Promise<boolean> {
+  clearDrainTimer();
+  let shouldNotify = false;
+  let shouldRescheduleDrain = false;
+  try {
+    return await withStorageLock(async () => {
+      const r = state.recent.find((x) => x.eventId === eventId);
+      if (!r) {
+        shouldRescheduleDrain = pendingOps.length > 0;
+        return false;
+      }
+      const batch = pendingOps.slice();
+      const freshDisk = await readDisk();
+      const base = applyOps(freshDisk, batch).next;
+      const visible = partitionByAccount(base, account).next;
+      const h = visible.households.find((x) => x.id === r.householdId);
+      const ev = h?.events.find((e) => e.id === eventId);
+      if (!h || !ev || h.sync?.frozen || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) {
+        committed = freshDisk;
+        const nextRecent = state.recent.filter((x) => x.eventId !== eventId);
+        state = projectState(freshDisk, pendingOps, state.activeId, nextRecent, true);
+        shouldNotify = true;
+        shouldRescheduleDrain = pendingOps.length > 0;
+        return false;
+      }
+      const nextH: Household = { ...h, events: h.events.filter((e) => e.id !== eventId) };
+      const nextPersisted: PersistedState = {
+        ...visible,
+        households: visible.households.map((x) => (x.id === h.id ? nextH : x)),
+      };
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, serialize(nextPersisted));
+      } catch {
+        throw new SaveError(STORAGE_FAILURE_MESSAGE);
+      }
+      dropOps(batch);
+      committed = nextPersisted;
+      const nextRecent = state.recent.filter((x) => x.eventId !== eventId);
+      state = projectState(committed, pendingOps, state.activeId, nextRecent, true);
+      shouldNotify = true;
+      shouldRescheduleDrain = pendingOps.length > 0;
+      return true;
+    });
+  } finally {
+    if (shouldNotify) notify();
+    if (shouldRescheduleDrain) scheduleDrain();
+  }
 }
 
 export function markSeen(householdId: ID, eventIds: ID[]) {
-  const h = state.households.find((x) => x.id === householdId);
-  if (!h) return;
-  let changed = false;
-  const seen = { ...h.seen };
-  for (const id of eventIds) {
-    if (seen[id]?.[h.youId]) continue;
-    seen[id] = { ...(seen[id] ?? {}), [h.youId]: Date.now() };
-    changed = true;
-  }
-  if (changed) updateHousehold(householdId, (x) => ({ ...x, seen }));
+  if (!eventIds.length) return;
+  const ids = [...eventIds];
+  const at = Date.now();
+  enqueueOp(makeOp((base) => {
+    const h = base.households.find((x) => x.id === householdId);
+    if (!h) return { next: base, changed: false };
+    const valid = new Set(h.events.map((e) => e.id));
+    let changed = false;
+    const seen = { ...h.seen };
+    for (const id of ids) {
+      if (!valid.has(id) || seen[id]?.[h.youId]) continue;
+      seen[id] = { ...(seen[id] ?? {}), [h.youId]: at };
+      changed = true;
+    }
+    if (!changed) return { next: base, changed: false };
+    return { next: replaceHousehold(base, householdId, { ...h, seen }), changed: true };
+  }));
 }
 
 // ---------- prefs and session ----------
 
-export function setPrefs(p: Partial<Prefs>) { set({ ...state, prefs: { ...state.prefs, ...p } }); }
-
-export function signOut(mode: 'lock' | 'erase') {
-  if (mode === 'lock') set({ ...state, locked: true });
-  else set({ ...initial, prefs: state.prefs });
+export function setPrefs(p: Partial<Prefs>) {
+  const patch = { ...p };
+  enqueueOp(makeOp((base) => {
+    const nextPrefs = { ...base.prefs, ...patch };
+    if (nextPrefs.hideAmounts === base.prefs.hideAmounts
+      && nextPrefs.appearance === base.prefs.appearance
+      && nextPrefs.notifications === base.prefs.notifications) {
+      return { next: base, changed: false };
+    }
+    return { next: { ...base, prefs: nextPrefs }, changed: true };
+  }));
 }
 
-export function unlock() { set({ ...state, locked: false }); }
+export function signOut(mode: 'lock' | 'erase') {
+  if (mode === 'lock') {
+    enqueueOp(makeOp((base) => {
+      if (base.locked) return { next: base, changed: false };
+      return { next: { ...base, locked: true }, changed: true };
+    }));
+  } else {
+    enqueueOp(makeOp((base) => ({
+      next: { ...initialPersisted, prefs: base.prefs },
+      changed: true,
+    }), true));
+  }
+}
+
+export function unlock() {
+  enqueueOp(makeOp((base) => {
+    if (!base.locked) return { next: base, changed: false };
+    return { next: { ...base, locked: false }, changed: true };
+  }));
+}
 
 export function leaveHousehold(id: ID) {
   removeHousehold(id);
