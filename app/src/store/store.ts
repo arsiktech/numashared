@@ -38,6 +38,7 @@ export type State = {
 };
 
 const STORAGE_KEY = 'numa-shared/state/v1';
+export const SAVE_FAILED_MESSAGE = 'Couldn’t save on this phone. Free up some space, then try again.';
 
 const initial: State = {
   version: 1,
@@ -50,6 +51,8 @@ const initial: State = {
 
 let state: State = initial;
 let hydrated = false;
+let storageUnreadable = false;
+const undoing = new Set<ID>();
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -73,6 +76,7 @@ const snapshot = () => {
 /** Writes the current state to the device now; resolves once it is on disk. */
 function persistNow(): Promise<void> {
   if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+  if (storageUnreadable) return Promise.reject(new SaveError(SAVE_FAILED_MESSAGE));
   const data = snapshot();
   const write = writeQueue.catch(() => {}).then(() => AsyncStorage.setItem(STORAGE_KEY, data));
   writeQueue = write;
@@ -83,24 +87,34 @@ export const flushPersistence = persistNow;
 
 /** Background changes (preferences, sync, seen marks) are batched; a failure is still shown. */
 function schedulePersist() {
-  if (!hydrated) return;
+  if (!hydrated || storageUnreadable) return;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
+    persistNow().catch(() => showToast(SAVE_FAILED_MESSAGE));
   }, 150);
 }
 
 export async function hydrate(): Promise<void> {
+  if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<State>;
-      if (saved.version === 1 && Array.isArray(saved.households)) {
+    if (raw === null || raw === undefined) {
+      storageUnreadable = false;
+      state = initial;
+    } else {
+      const saved = JSON.parse(raw) as Partial<State> | null;
+      if (saved && typeof saved === 'object' && !Array.isArray(saved) && saved.version === 1 && Array.isArray(saved.households)) {
+        storageUnreadable = false;
         state = { ...initial, ...saved, recent: [] } as State;
+      } else {
+        storageUnreadable = true;
+        state = initial;
       }
     }
   } catch {
-    // A broken saved state must never block the app; start empty.
+    // A broken or unreadable saved state must never block the app, and must never be silently overwritten.
+    storageUnreadable = true;
+    state = initial;
   }
   hydrated = true;
   applyAccount();
@@ -169,11 +183,14 @@ function applyAccount() {
     if (owner === account) visible.push(kept);
     else (parked[owner] ??= []).push(kept);
   }
+  const visibleIds = new Set(visible.map((h) => h.id));
+  const recent = state.recent.filter((r) => visibleIds.has(r.householdId));
   const unchanged = visible.length === state.households.length && visible.every((h, i) => h === state.households[i])
-    && Object.keys(parked).length === Object.keys(state.parked ?? {}).length;
+    && Object.keys(parked).length === Object.keys(state.parked ?? {}).length
+    && recent.length === state.recent.length;
   if (unchanged) return;
   const activeId = visible.some((h) => h.id === state.activeId) ? state.activeId : (visible[0]?.id ?? null);
-  set({ ...state, households: visible, parked, activeId });
+  set({ ...state, households: visible, parked, recent, activeId });
 }
 
 /** Sign-out: removes an account's shared households from this device, shown or parked. */
@@ -426,7 +443,7 @@ async function append(householdId: ID, event: LedgerEvent, label: string): Promi
   } catch {
     state = { ...state, households: state.households.map((x) => (x.id === householdId ? { ...x, events: x.events.filter((e) => e.id !== event.id) } : x)) };
     notify();
-    throw new SaveError('Couldn’t save on this phone. Free up some space, then try again.');
+    throw new SaveError(SAVE_FAILED_MESSAGE);
   }
   // Only now is it saved: show it in the undo lane.
   state = { ...state, recent: [...state.recent.slice(-9), { eventId: event.id, householdId, at: event.at, label }] };
@@ -485,21 +502,76 @@ export function restoreRecord(h: Household, recordId: ID, label: string) {
   return append(h.id, { ...base(h), kind: 'recordRestored', recordId }, label);
 }
 
+function insertAtPosition<T>(
+  list: T[],
+  item: T,
+  idOf: (x: T) => ID,
+  originalIndex: number,
+  afterId: ID | undefined,
+  beforeId: ID | undefined,
+): T[] {
+  if (list.some((x) => idOf(x) === idOf(item))) return list;
+  const bi = beforeId !== undefined ? list.findIndex((x) => idOf(x) === beforeId) : -1;
+  const ai = bi < 0 && afterId !== undefined ? list.findIndex((x) => idOf(x) === afterId) : -1;
+  const at = bi >= 0 ? bi : ai >= 0 ? ai + 1 : Math.min(originalIndex, list.length);
+  return [...list.slice(0, at), item, ...list.slice(at)];
+}
+
 /** Undo removes an event only while it is inside its window and has not been shared. */
-export function undo(eventId: ID): boolean {
-  const r = state.recent.find((x) => x.eventId === eventId);
-  if (!r) return false;
+export async function undo(eventId: ID): Promise<boolean> {
+  if (undoing.has(eventId)) return false;
+  const rIndex = state.recent.findIndex((x) => x.eventId === eventId);
+  if (rIndex < 0) return false;
+  const r = state.recent[rIndex];
   const h = state.households.find((x) => x.id === r.householdId);
-  const ev = h?.events.find((e) => e.id === eventId);
+  const evIndex = h ? h.events.findIndex((e) => e.id === eventId) : -1;
+  const ev = evIndex >= 0 ? h!.events[evIndex] : undefined;
   if (!h || !ev || ev.seq !== undefined || isSending(eventId) || !canUndoInHousehold(h, eventId, Date.now())) return false;
+
+  const afterEvId = evIndex > 0 ? h.events[evIndex - 1].id : undefined;
+  const beforeEvId = evIndex + 1 < h.events.length ? h.events[evIndex + 1].id : undefined;
+  const afterRecentId = rIndex > 0 ? state.recent[rIndex - 1].eventId : undefined;
+  const beforeRecentId = rIndex + 1 < state.recent.length ? state.recent[rIndex + 1].eventId : undefined;
+
+  undoing.add(eventId);
   const next = { ...h, events: h.events.filter((e) => e.id !== eventId) };
-  set({
+  state = {
     ...state,
     households: state.households.map((x) => (x.id === h.id ? next : x)),
-    recent: state.recent.filter((x) => x.eventId !== eventId),
-  });
-  // An undo must stick even if the app closes right away.
-  persistNow().catch(() => showToast('Couldn’t save on this phone. Free up some space, then try again.'));
+  };
+  notify();
+  try {
+    await persistNow();
+  } catch {
+    const inVisible = state.households.some((x) => x.id === h.id);
+    const restoreEvent = (x: Household): Household =>
+      x.id === h.id ? { ...x, events: insertAtPosition(x.events, ev, (e) => e.id, evIndex, afterEvId, beforeEvId) } : x;
+    const households = inVisible ? state.households.map(restoreEvent) : state.households;
+    let parked = state.parked;
+    if (!inVisible && parked) {
+      let changed = false;
+      const nextParked: Record<string, Household[]> = {};
+      for (const [k, list] of Object.entries(parked)) {
+        if (list.some((x) => x.id === h.id)) {
+          nextParked[k] = list.map(restoreEvent);
+          changed = true;
+        } else {
+          nextParked[k] = list;
+        }
+      }
+      if (changed) parked = nextParked;
+    }
+    const recent = inVisible
+      ? insertAtPosition(state.recent, r, (x) => x.eventId, rIndex, afterRecentId, beforeRecentId)
+      : state.recent;
+    state = { ...state, households, parked, recent };
+    notify();
+    throw new SaveError(SAVE_FAILED_MESSAGE);
+  } finally {
+    undoing.delete(eventId);
+  }
+  state = { ...state, recent: state.recent.filter((x) => x.eventId !== eventId) };
+  notify();
   return true;
 }
 
@@ -522,7 +594,10 @@ export function setPrefs(p: Partial<Prefs>) { set({ ...state, prefs: { ...state.
 
 export function signOut(mode: 'lock' | 'erase') {
   if (mode === 'lock') set({ ...state, locked: true });
-  else set({ ...initial, prefs: state.prefs });
+  else {
+    storageUnreadable = false;
+    set({ ...initial, prefs: state.prefs });
+  }
 }
 
 export function unlock() { set({ ...state, locked: false }); }
