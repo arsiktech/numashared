@@ -147,8 +147,17 @@ async function persistState() {
 
 export const flushPersistence = () => storageTask(persistState);
 
-/** Setup is a single durable change, never a pending background edit. In particular,
- * the live subscription must not see a setup while its write can still fail. */
+// Ledger writes already use storageTask. Synchronous local edits must not change
+// the approved roster while its final write is in flight.
+let committingSetup: ID | undefined;
+const sharingMessage = 'Sharing this household. Try again in a moment.';
+
+function requireEditableRoster(id: ID) {
+  if (committingSetup === id) throw new SaveError(sharingMessage);
+}
+
+/** Save the local household first. Until it has been checked again, even a cold
+ * restart with no space left for another write must see a local-only household. */
 export function persistSyncSetup(householdId: ID, getOwner: () => string) {
   return storageTask(async () => {
     const accountId = getOwner();
@@ -159,6 +168,12 @@ export function persistSyncSetup(householdId: ID, getOwner: () => string) {
     if (wrongAccount() || (local.sync?.accountId && local.sync.accountId !== accountId)) throw new SaveError('Account changed.');
     if (local.sync) return local.id;
 
+    await persistState();
+    if (wrongAccount() || state.locked || !state.households.includes(local)) {
+      await persistState();
+      throw new SaveError('Household changed. Try sharing again.');
+    }
+    if (getOwner() !== accountId) throw new SaveError('Account changed.');
     const ready = prepareSyncSetup(local);
     const next = { ...ready, sync: { ...ready.sync, accountId } };
     const replace = (s: State): State => ({
@@ -167,20 +182,19 @@ export function persistSyncSetup(householdId: ID, getOwner: () => string) {
       activeId: s.activeId === previous.activeId ? next.id : s.activeId,
       recent: next.id === local.id ? s.recent : s.recent.filter((r) => r.householdId !== local.id),
     });
-    const saved = replace(previous);
-    await writeSnapshot(saved);
-    // A native write can overlap a sign-out or a same-device roster edit. Keep
-    // that change and require a fresh setup instead of mixing the two rosters.
-    if (wrongAccount() || state.locked || !state.households.includes(local)) {
-      await persistState();
-      throw new SaveError('Household changed. Try sharing again.');
-    }
-    if (state === previous) {
+    const current = state;
+    const saved = replace(current);
+    committingSetup = householdId;
+    try { await writeSnapshot(saved); } finally { committingSetup = undefined; }
+    if (state === current) {
       state = saved;
       persisted();
     } else {
       state = replace(state);
     }
+    // A session change during the commit must park the newly shared copy
+    // before notifying subscribers of the other account.
+    if (wrongAccount()) applyAccount();
     notify();
     return next.id;
   });
@@ -358,6 +372,7 @@ export function loadSample(): ID {
 export function switchHousehold(id: ID) { set({ ...state, activeId: id, locked: false }); }
 
 function updateHousehold(id: ID, fn: (h: Household) => Household) {
+  if (committingSetup === id) { showToast(sharingMessage); return; }
   set({ ...state, households: state.households.map((h) => (h.id === id ? fn(h) : h)) });
 }
 
@@ -371,6 +386,7 @@ export function putHousehold(h: Household) {
     set({ ...state, parked: { ...state.parked, [h.sync.accountId]: [...list, h] } });
     return;
   }
+  requireEditableRoster(h.id);
   const exists = state.households.some((x) => x.id === h.id);
   set({
     ...state,
@@ -380,6 +396,7 @@ export function putHousehold(h: Household) {
 }
 
 export function removeHousehold(id: ID) {
+  requireEditableRoster(id);
   const rest = state.households.filter((h) => h.id !== id);
   set({
     ...state,
@@ -412,6 +429,7 @@ export function hasFinancialHistory(h: Household) {
 
 /** Regroup people. Allowed only before the first financial record (core contract). */
 export function setGroups(id: ID, groups: { memberIds: ID[] }[]) {
+  requireEditableRoster(id);
   updateHousehold(id, (h) => regroup(h, groups));
 }
 
@@ -455,6 +473,7 @@ export function canRemovePerson(h: Household, personId: ID): boolean {
 
 /** Removes a person from a household that lives only on this device. */
 export function removePerson(id: ID, personId: ID) {
+  requireEditableRoster(id);
   updateHousehold(id, (h) => {
     if (!canRemovePerson(h, personId)) return h;
     const groups = h.groups
@@ -481,6 +500,7 @@ export function setGroupColor(id: ID, groupId: ID, color: Group['color']) {
 }
 
 export function addPerson(id: ID, name: string): ID | null {
+  requireEditableRoster(id);
   let pid: ID | null = null;
   updateHousehold(id, (h) => {
     if (h.groups.length >= MAX_GROUPS) return h;
@@ -613,6 +633,7 @@ export function undo(eventId: ID): Promise<boolean> {
 }
 
 export function markSeen(householdId: ID, eventIds: ID[]) {
+  if (committingSetup === householdId) return; // Home marks the new snapshot after publication.
   const h = state.households.find((x) => x.id === householdId);
   if (!h) return;
   let changed = false;

@@ -20,6 +20,7 @@ export function UndoLane() {
     return s.recent.findLast((r) => r.householdId === h.id && h.events.some((e) => e.id === r.eventId && e.seq === undefined)) ?? null;
   });
   const busy = useRef(false);
+  const undoAfter = useRef(0);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!last) return;
@@ -45,11 +46,14 @@ export function UndoLane() {
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 14, shadowOffset: { width: 0, height: 12 }, elevation: 10 }}>
         <T numberOfLines={2} maxFontSizeMultiplier={TEXT_CAP.label} style={{ flex: 1, color: c.laneInk, fontFamily: fonts.semibold, fontSize: 15 }}>{last.label}</T>
         <Press accessibilityLabel={`Undo ${last.label}`} onPress={async () => {
-          if (busy.current) return;
+          if (busy.current || Date.now() < undoAfter.current) return;
           busy.current = true;
           quietOpens(500);
           try {
             const ok = await undo(last.eventId);
+            // A fast save can expose the previous expense under the second tap.
+            // A failed write leaves this same button immediately retryable.
+            if (ok) undoAfter.current = Date.now() + 500;
             haptic.medium();
             showToast(ok ? 'Undone. Nothing was shared.' : 'Undo is no longer available. Check the entry in history.');
           } catch {

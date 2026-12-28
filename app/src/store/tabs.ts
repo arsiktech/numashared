@@ -8,6 +8,13 @@ const index = (s: State) => new Map(
   [...s.households, ...Object.values(s.parked ?? {}).flat()].map((h) => [key(h), h]),
 );
 
+// Keep the durable cursor and queue, but a stale snapshot cannot grant write
+// access. Only the server can reopen a membership it previously archived.
+function preserveArchive(durable: Household, pending?: Household): Household {
+  if (!pending?.sync?.frozen || !durable.sync || durable.sync.frozen) return durable;
+  return { ...durable, sync: { ...durable.sync, frozen: true } };
+}
+
 // An unowned copy can acquire an account while storage is busy. Follow only a unique
 // new owner of the same membership, never an existing copy parked for another account.
 export function currentCopy(h: Household, before: State, current: State) {
@@ -45,13 +52,13 @@ export function rebasePending(before: State, local: State, disk: State): State {
     if (!durable.sync) return durable;
     if (JSON.stringify(was) === JSON.stringify(durable)) return h;
     // Keep the new account and its visibility, but take the durable queue (including Undo).
-    return { ...durable, sync: { ...durable.sync, accountId: h.sync.accountId } };
+    return preserveArchive({ ...durable, sync: { ...durable.sync, accountId: h.sync.accountId } }, h);
   });
   const merge = (list: Household[]) => list.flatMap((h) => {
     const id = key(h);
     const was = prior.get(id);
-    if (!was) return [h];
     const pending = mine.get(id);
+    if (!was) return [preserveArchive(h, pending)];
     if (!pending) {
       // An older sync setup may have replaced every id. Never splice old ids into
       // the promoted copy. Keep a concurrently changed local ledger recoverable.
@@ -65,7 +72,7 @@ export function rebasePending(before: State, local: State, disk: State): State {
     const keepPerson = !h.sync && !pending.sync && appended(was.people, pending.people, h.people)
       && appended(was.groups, pending.groups, h.groups);
     return [{
-      ...h, name: was.name === h.name ? pending.name : h.name,
+      ...preserveArchive(h, pending), name: was.name === h.name ? pending.name : h.name,
       ...(keepPerson ? { people: pending.people, groups: pending.groups } : {}),
       seen: { ...pending.seen, ...h.seen },
     }];
