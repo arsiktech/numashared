@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { household, sum } from '@/core/__tests__/helpers';
 import { GROUP_COLORS, type Key } from '@/core';
-import { editShare, equalDraft, matchesDraft, splitFor, type ShareEditor } from '../draft';
+import { draftShares, editShare, equalDraft, matchesDraft, splitFor, type ShareEditor } from '../draft';
 
 vi.mock('../../hooks', () => ({}));
 
@@ -36,16 +36,21 @@ test('over-total keys leave the accepted prefix and split intact until corrected
   expect(first.split).toBe(start.before);
   expect(first.editor.input).toBe('');
   expect(first.editor.problem).toBe('Enter €5.00 or less.');
+  expect(type('.00', first.editor, 500)).toEqual(first);
   expect(editShare(h, 500, first.editor, 'back').editor.problem).toBeUndefined();
   const rejected = type('49', start, 4800);
   expect(rejected.editor).toMatchObject({ input: '4', problem: 'Enter €48.00 or less.' });
   expect(rejected.split.custom?.ys).toBe(400);
-  const fixed = editShare(h, 4800, rejected.editor, '8');
+  // Further typing must not drop the rejected digit, even if the next one would fit.
+  for (const suffix of ['.00', '8', '0']) expect(type(suffix, rejected.editor, 4800)).toEqual(rejected);
+  const back = editShare(h, 4800, rejected.editor, 'back');
+  expect(back.split).toBe(start.before);
+  const fixed = type('48', back.editor, 4800);
   expect(fixed.editor.problem).toBeUndefined();
   expect(fixed.split.custom).toEqual({ ys: 4800, aj: 0, m: 0 });
 });
 
-test.each(['12.345', '12.34.'])('rejects %s without reverting the accepted split and recovers on backspace', (keys) => {
+test.each(['12.345', '12.3456', '12.34.'])('rejects %s without reverting the accepted split and recovers on backspace', (keys) => {
   const rejected = type(keys);
   expect(rejected.editor).toMatchObject({ input: '12.34', problem: 'Use up to 2 decimal places.' });
   expect(rejected.split).toEqual(type('12.34').split);
@@ -61,7 +66,11 @@ test('yen accepts whole units only', () => {
   const rejected = editShare(yen, 80, seven.editor, '.');
   expect(rejected.editor.problem).toBe('Use a whole amount.');
   expect(rejected.split.custom?.ys).toBe(7);
-  const fixed = editShare(yen, 80, rejected.editor, '2');
+  expect(editShare(yen, 80, rejected.editor, '5')).toEqual(rejected);
+  const back = editShare(yen, 80, rejected.editor, 'back');
+  expect(back.split).toBe(start.before);
+  const retry = editShare(yen, 80, back.editor, '7');
+  const fixed = editShare(yen, 80, retry.editor, '2');
   expect(fixed.editor.problem).toBeUndefined();
   expect(fixed.split.custom?.ys).toBe(72);
 });
@@ -90,4 +99,27 @@ test('the draft belongs to the opening household, viewer, currency and chosen pa
     { ...h, people: h.people.filter((p) => p.id !== 'sam') }, { ...h, groups: h.groups.slice(1) }]) {
     expect(matchesDraft(h, now, 'sam')).toBe(false);
   }
+});
+
+test('per-person weights change when a member leaves even if the group ID stays the same', () => {
+  const home = household();
+  home.people = home.people.filter((p) => p.id !== 'sam');
+  home.people.find((p) => p.id === 'mia')!.groupId = 'aj';
+  home.groups = [{ ...home.groups[0], memberIds: ['ari'] }, { ...home.groups[1], memberIds: ['alex', 'jo', 'mia'] }];
+  const now = { ...home, people: home.people.filter((p) => p.id !== 'mia'),
+    groups: [home.groups[0], { ...home.groups[1], memberIds: ['alex', 'jo'] }] };
+  const perPerson = { ...equalDraft(), weighting: 'person' as const };
+  expect(draftShares(home, perPerson, 6000)).toEqual({ ys: 1500, aj: 4500 });
+  expect(draftShares(now, perPerson, 6000)).toEqual({ ys: 2000, aj: 4000 });
+  expect(matchesDraft(home, now, 'ari')).toBe(false);
+  expect(matchesDraft(now, home, 'ari')).toBe(false);
+});
+
+test('membership compares identities, regardless of order or group size', () => {
+  const ordered = { ...h, groups: h.groups.map((g) => ({ ...g, memberIds: [...g.memberIds].reverse() })).reverse() };
+  expect(matchesDraft(h, ordered, 'ari')).toBe(true);
+  const swapped = { ...h, groups: [{ ...h.groups[0], memberIds: ['ari', 'jo'] },
+    { ...h.groups[1], memberIds: ['alex', 'sam'] }, h.groups[2]] };
+  swapped.people = h.people.map((p) => ({ ...p, groupId: swapped.groups.find((g) => g.memberIds.includes(p.id))!.id }));
+  expect(matchesDraft(h, swapped, 'ari')).toBe(false);
 });

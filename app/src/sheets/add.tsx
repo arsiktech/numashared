@@ -125,9 +125,9 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   const exact = draft.exact ?? null;
   // Physical keys can arrive together before the next render, including a final Enter.
   const liveExact = useRef(exact);
-  const setExact = (next: ShareEditor | null, split?: SplitDraft) => {
+  const setExact = (next: ShareEditor | null, split: SplitDraft) => {
     liveExact.current = next;
-    set((d) => ({ ...d, exact: next, split: split ?? d.split }));
+    set((d) => ({ ...d, exact: next, split }));
   };
   const [error, setError] = useState<'save' | string | null>(null);
   const [newCat, setNewCat] = useState('');
@@ -184,6 +184,14 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   const canSave = amount > 0 && !!sim?.ledger && changed && !exact?.problem;
 
   // ---------- actions ----------
+
+  // All focus changes and split replacements go through here. Only the keypad may
+  // correct an error. A callback queued before the last key cannot dismiss it either.
+  const changeSplit = (split = draft.split, editId?: ID) => {
+    if (liveExact.current !== exact || exact?.problem) { haptic.warn(); return false; }
+    setExact(editId === undefined ? null : { id: editId, input: '', before: split }, split);
+    return true;
+  };
 
   const onKey = (k: Key) => {
     if (error && error !== 'save') setError(null);
@@ -242,8 +250,8 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   useWebKeys(isTop && panel !== 'newcat', { onKey, onEnter: save, onTab: details ? focusNote : undefined });
 
   const pickSuggestion = (s: Suggestion) => {
+    if (!changeSplit()) return;
     haptic.tick();
-    setExact(null);
     if (draft.sugKey === s.key) { set((d) => ({ ...d, sugKey: null, input: '' })); return; }
     set((d) => ({ ...d, category: s.category, title: s.title ?? '', catChosen: true, input: inputFromCents(s.amount, cur), sugKey: s.key }));
   };
@@ -263,26 +271,26 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   const toggleGroup = (id: ID) => {
     const out = draft.split.out.includes(id) ? draft.split.out.filter((x) => x !== id) : [...draft.split.out, id];
     if (out.length >= h.groups.length) { haptic.warn(); showToast('Choose at least one group.'); return; }
-    haptic.tick();
-    set((d) => ({ ...d, split: { ...d.split, out, custom: null } }));
+    if (changeSplit({ ...draft.split, out, custom: null })) haptic.tick();
   };
 
   const startExact = (id: ID) => {
     if (amount <= 0 || active.length < 2 || !active.some((g) => g.id === id)) { haptic.warn(); return; }
-    if (exact?.id === id) return;
+    if (exact?.id === id || !changeSplit(draft.split, id)) return;
     haptic.tick();
     setPanel(null);
-    setExact({ id, input: '', before: draft.split });
   };
 
-  const resetEqual = () => setExact(null, { ...draft.split, custom: null });
+  const resetEqual = () => changeSplit({ ...draft.split, custom: null });
 
   // ---------- receipt wording ----------
 
   const outGroups = h.groups.filter((g) => draft.split.out.includes(g.id));
   let rhead: { left: string; right?: string; onRight?: () => void };
   if (exact) {
-    rhead = { left: `Share for ${nameOf(h, exact.id)}`, right: exact.input ? `Typing ${exact.input}` : 'Type or tap another group' };
+    const prefix = exact.input ? `Typing ${exact.input}` : '';
+    const hint = exact.problem ? [prefix, 'Backspace to correct'].filter(Boolean).join(' · ') : prefix || 'Type or tap another group';
+    rhead = { left: `Share for ${nameOf(h, exact.id)}`, right: hint };
   } else if (custom) {
     const pct = percentLabel(shares, active.map((g) => g.id), amount);
     rhead = { left: pct ? `Custom split · ${pct}` : 'Custom split', right: 'Reset to equal', onRight: resetEqual };
@@ -290,14 +298,14 @@ function AddBody({ h, spec, draft, set, t, pop }: {
     rhead = {
       left: `Split equally · ${active.length} of ${h.groups.length}`,
       right: outGroups.length === 1 ? `Add ${nameOf(h, outGroups[0])} back` : 'Add everyone back',
-      onRight: () => { haptic.tick(); set((d) => ({ ...d, split: { ...d.split, out: [], custom: null } })); },
+      onRight: () => { if (changeSplit({ ...draft.split, out: [], custom: null })) haptic.tick(); },
     };
   } else if (sizesDiffer(h, active)) {
     const byGroup = draft.split.weighting === 'group';
     rhead = {
       left: byGroup ? 'Split equally between groups' : 'Split equally per person',
       right: byGroup ? 'Per person instead' : 'Per group instead',
-      onRight: () => { haptic.tick(); set((d) => ({ ...d, split: { ...d.split, weighting: byGroup ? 'person' : 'group', custom: null } })); },
+      onRight: () => { if (changeSplit({ ...draft.split, weighting: byGroup ? 'person' : 'group', custom: null })) haptic.tick(); },
     };
   } else {
     rhead = { left: 'Split equally', right: active.length > 1 ? (amount > 0 ? 'Drag to adjust · Tap to leave out' : 'Enter an amount to edit shares') : undefined };
@@ -325,7 +333,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   // A phone (or narrow window) at an accessibility text size; the desk popover keeps its own layout.
   const large = largeText && !pop;
   const ctaLabel = exact?.problem ? 'Check the share' : error === 'save' ? 'Try again' : amount <= 0 ? 'Type an amount' : edit ? 'Save changes' : `Add ${money(amount)}`;
-  const editShares = amount > 0 && active.length > 1 ? () => exact ? setExact(null) : startExact(active[0].id) : undefined;
+  const editShares = amount > 0 && active.length > 1 ? () => exact ? changeSplit() : startExact(active[0].id) : undefined;
 
   // The split bar's labels grow up to TEXT_CAP.label, so the bar grows with them.
   const barH = large ? Math.round(44 * Math.min(fontScale, TEXT_CAP.label)) : pop || screenH < 740 ? 50 : 54;
@@ -335,7 +343,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
         editing={!!exact} problem={exact?.problem} onToggle={editShares} />
       <SplitBar segments={segments} currency={cur} focusId={exact?.id ?? null} height={barH}
         showKnobs={amount > 0 && !exact} onToggle={exact ? startExact : toggleGroup} onExact={startExact}
-        onShares={(s) => setExact(null, { ...draft.split, custom: s, customFor: amount })} />
+        onShares={(s) => changeSplit({ ...draft.split, custom: s, customFor: amount })} />
       <AfterRow left={afterLeft} lead={line.lead} strong={line.strong} />
       {error ? (
         <Banner kind="bad" icon={<Warn size={20} color={c.bad} />}>
@@ -383,7 +391,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
     </View>
   );
   const amountView = (
-    <Press noScale onPress={() => { setExact(null); if (catOpen) setPanel(null); }} style={{ alignSelf: 'flex-start', marginTop: pop ? 2 : 4, marginBottom: 2 }}
+    <Press noScale onPress={() => { if (changeSplit() && catOpen) setPanel(null); }} style={{ alignSelf: 'flex-start', marginTop: pop ? 2 : 4, marginBottom: 2 }}
       accessibilityLabel={`Amount ${money(amount)}${edit && original && amount !== original.amount ? `, was ${money(original.amount)}` : ''}. Type to change`}>
       <BigAmount cents={amount} currency={cur} size={amtSize} scaled color={t.ink} caret={!exact && !noteEditing && panel !== 'newcat'} typed={draft.input} />
     </Press>
@@ -398,7 +406,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
       <T maxFontSizeMultiplier={TEXT_CAP.sentence} style={sentenceText}>for</T>
       {/* The guessed category is what gets saved, so it reads as chosen, not as a faded hint. */}
       <Word color={t.ink} size={wordSize} open={catOpen}
-        onPress={() => { haptic.tick(); setExact(null); setPanel(catOpen ? null : 'category'); }}
+        onPress={() => { if (changeSplit()) { haptic.tick(); setPanel(catOpen ? null : 'category'); } }}
         accessibilityLabel={`Category: ${what}. ${catOpen ? 'Close the list' : 'Change'}`}
         leading={draft.title.trim() ? undefined : <CategoryIcon category={draft.category} size={pop ? 22 : 26} color={t.ink} />}>
         {what}

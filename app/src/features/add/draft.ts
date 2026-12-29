@@ -86,7 +86,11 @@ export const equalDraft = (): SplitDraft => ({ out: [], weighting: 'group', cust
 export function matchesDraft(opened: Household, current: Household | null, payerId: ID): boolean {
   return current !== null && opened.id === current.id && opened.youId === current.youId && opened.currency === current.currency
     && current.people.some((p) => p.id === payerId)
-    && opened.groups.length === current.groups.length && opened.groups.every((g) => current.groups.some((now) => now.id === g.id));
+    && opened.groups.length === current.groups.length && opened.groups.every((group) => {
+      // A group can keep its ID when a member leaves, changing a per-person split.
+      const now = current.groups.find((g) => g.id === group.id);
+      return now?.memberIds.length === group.memberIds.length && group.memberIds.every((id) => now.memberIds.includes(id));
+    });
 }
 
 export function draftFromSplit(h: Household, split: Split, amount: Cents): SplitDraft {
@@ -191,7 +195,11 @@ export function editShare(h: Household, amount: Cents, editor: ShareEditor, key:
   // applyKey ignores a second separator, excess precision and digits beyond the amount cap.
   const ignored = key !== 'back' && next === editor.input && !(key === '0' && next === '0');
   let problem: string | undefined;
-  if (ignored && (key === '.' || next.includes('.'))) {
+  // Never reinterpret the rest of a rejected number as part of its shorter prefix.
+  // Only an explicit deletion can resume entry (e.g. 49.00 must not become 4.00).
+  if (editor.problem && key !== 'back') {
+    problem = editor.problem;
+  } else if (ignored && (key === '.' || next.includes('.'))) {
     problem = digits ? `Use up to ${digits} decimal places.` : 'Use a whole amount.';
   } else if (ignored || (parsed ?? 0) > amount) {
     problem = `Enter ${formatMoney(amount, h.currency)} or less.`;
