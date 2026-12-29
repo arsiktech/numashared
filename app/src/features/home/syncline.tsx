@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { useStore } from '@/store/store';
+import { UNDO_WINDOW_MS } from '@/core/undo';
+import { putHousehold, useStore } from '@/store/store';
 import { Checks, Clock, CloudOff, Warn } from '@/ui/icons';
 import { Press, T } from '@/ui/primitives';
 import { useTheme } from '@/ui/theme';
 import { fonts, thisDevice } from '@/ui/tokens';
 import { online, useSyncStatus } from '@/sync/runtime';
-import { putHousehold } from '@/store/store';
 import { explainFailure } from '../account/session';
 import { useHousehold } from '../hooks';
 
@@ -20,33 +20,32 @@ export function SyncLine() {
   const latest = h ? Math.max(0, ...recent.filter((r) => r.householdId === h.id).map((r) => r.at)) : 0;
   const [, tick] = useState(0);
   useEffect(() => {
-    const left = latest + 8000 - Date.now();
+    const left = latest + UNDO_WINDOW_MS - Date.now();
     if (left <= 0) return;
     const t = setTimeout(() => tick((n) => n + 1), left + 50);
     return () => clearTimeout(t);
   }, [latest]);
   if (!h) return null;
-  const undoOpen = Date.now() - latest < 8000;
+  const undoOpen = Date.now() - latest < UNDO_WINDOW_MS;
   const queued = h.events.filter((e) => e.seq === undefined).length;
   const rejected = h.sync?.rejected ?? [];
 
   let icon = <Checks size={15} color={c.ink2} />;
   let text = 'Saved on this device';
   let onPress: (() => void) | undefined;
-  let a11y: string | undefined;
   if (h.sync?.frozen) {
     text = 'Read-only history';
-  } else if (undoOpen) {
+  } else if (undoOpen && !h.sync?.paused) {
     icon = <Clock size={15} color={c.ink2} />;
     text = 'Saved · Undo is open for a few seconds';
   } else if (h.sync?.paused) {
     icon = <Warn size={15} color={c.warnInk} />;
-    text = `Sync paused: ${explainFailure(h.sync.paused.code)} Tap to try again`;
+    text = `Sync paused: ${explainFailure(h.sync.paused.code)} Retry sync`;
     onPress = () => { void online.retry(h); };
-    a11y = 'Sync paused. Try again';
   } else if (h.sync && (!status.signedIn || !status.connected) && (queued > 0 || h.sync.setup)) {
     icon = <CloudOff size={15} color={c.ink2} />;
-    text = status.signedIn ? `Offline · ${queued || 'Changes'} waiting to send` : `Signed out · changes wait in ${thisDevice}`;
+    const changes = queued === 1 ? '1 change' : queued ? `${queued} changes` : 'Changes';
+    text = status.signedIn ? `Offline · ${changes} waiting to send` : `Signed out · changes wait in ${thisDevice}`;
   } else if (h.sync && queued > 0 && status.throttled?.split(',').includes(h.id)) {
     icon = <Clock size={15} color={c.ink2} />;
     text = `${queued} changes left to upload. The server takes 2,000 an hour, so the rest follow by themselves.`;
@@ -54,9 +53,11 @@ export function SyncLine() {
     icon = <Clock size={15} color={c.ink2} />;
     text = queued > 1 ? `Sending ${queued} changes…` : 'Sending…';
   } else if (h.sync) {
-    text = status.connected ? 'Shared · everyone sees the same' : `Shared · last synced in ${thisDevice}`;
+    text = status.connected ? 'Shared · connected' : 'Offline · showing the last saved balance';
   }
 
+  const failure = rejected.length === 1 ? `${rejected[0].label} couldn’t be saved` : `${rejected.length} changes couldn’t be saved`;
+  const recovery = 'Someone changed the same thing at the same time. Check the history and add it again if needed.';
   const line = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22 }} accessibilityLiveRegion="polite">
       {icon}
@@ -66,15 +67,15 @@ export function SyncLine() {
 
   return (
     <View>
-      {onPress ? <Press noScale onPress={onPress} accessibilityLabel={a11y} style={{ minHeight: 44, justifyContent: 'center' }}>{line}</Press> : line}
+      {onPress ? <Press noScale onPress={onPress} accessibilityLabel={text} style={{ minHeight: 44, justifyContent: 'center' }}>{line}</Press> : line}
       {rejected.length ? (
-        <Press noScale accessibilityLabel={`${rejected.length} change${rejected.length > 1 ? 's' : ''} couldn’t be saved. Dismiss`}
+        <Press noScale accessibilityLabel={`${failure}. ${recovery} Dismiss`}
           onPress={() => putHousehold({ ...h, sync: { ...h.sync!, rejected: [] } })}
           style={{ marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: c.warnBg, gap: 2 }}>
           <T style={{ fontFamily: fonts.semibold, fontSize: 14, color: c.warnInk }}>
-            {rejected.length === 1 ? `${rejected[0].label} couldn’t be saved` : `${rejected.length} changes couldn’t be saved`}
+            {failure}
           </T>
-          <T style={{ fontSize: 13, color: c.warnInk }}>Someone changed the same thing at the same time. Check the history and add it again if needed. Tap to dismiss.</T>
+          <T style={{ fontSize: 13, color: c.warnInk }}>{recovery} Dismiss</T>
         </Press>
       ) : null}
     </View>

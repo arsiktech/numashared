@@ -111,7 +111,7 @@ export default function PeopleScreen() {
               ) : null}
               <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4, minHeight: 44 }}>
                 <T pointerEvents="none" style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 24, color: t.ink, flexShrink: 1 }}>{nameOf(h, g)}</T>
-                <View accessibilityRole="radiogroup" accessibilityLabel={`Color for ${nameOf(h, g)}`} style={{ flexDirection: 'row', marginRight: -3 }}>
+                <View accessibilityRole="radiogroup" accessibilityLabel={`Color for ${nameOf(h, g)}`} style={{ flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%' }}>
                   {GROUP_COLORS.map((col) => {
                     const on = g.color === col;
                     const owner = h.groups.find((x) => x.id !== g.id && x.color === col);
@@ -119,7 +119,7 @@ export default function PeopleScreen() {
                       <Press key={col} noScale disabled={!!owner} onPress={() => { setGroupColor(h.id, g.id, col); haptic.tick(); }}
                         accessibilityRole="radio" accessibilityState={{ checked: on, disabled: !!owner }}
                         accessibilityLabel={owner ? `${COLOR_NAMES[col]}, used by ${nameOf(h, owner)}` : COLOR_NAMES[col]}
-                        style={{ width: 30, height: 44, alignItems: 'center', justifyContent: 'center', opacity: owner ? 0.38 : 1 }}>
+                        style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: owner ? 0.38 : 1 }}>
                         <View style={{ width: on ? 26 : 22, height: on ? 26 : 22, borderRadius: 13, backgroundColor: tone(col).band,
                           borderWidth: on ? 2 : 1, borderColor: on ? t.ink : alpha(t.ink, 0.18) }}>
                           {on ? <View style={{ flex: 1, borderRadius: 11, borderWidth: 2, borderColor: '#FFFFFF' }} /> : null}

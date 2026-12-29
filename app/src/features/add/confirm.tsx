@@ -55,7 +55,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
         <T style={{ fontFamily: fonts.semibold, fontSize: 13, color: c.ink2, paddingTop: 20, paddingBottom: 8 }}>
           Why?{needsReason ? null : <T style={{ fontSize: 13, color: c.ink2, opacity: 0.8 }}>{'  '}optional</T>}
         </T>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Why" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <View role={isWeb ? 'group' : undefined} accessibilityLabel="Why" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {reasons.map((r) => (
             <Chip key={r} label={r} on={reason === r} onPress={() => { haptic.tick(); setError(null); setReason(reason === r ? null : r); }} />
           ))}

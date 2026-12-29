@@ -5,7 +5,7 @@
 // on, whatever scope the agent asked for; the person changes them in Settings, AI agents.
 import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CloudOff, Warn } from '@/ui/icons';
 import { Banner, BannerText, CTA, haptic, T } from '@/ui/primitives';
 import { useTheme } from '@/ui/theme';
@@ -30,6 +30,7 @@ function returnTo(url: string) {
 
 export default function Connect() {
   const { c, layout } = useTheme();
+  const router = useRouter();
   const phone = layout === 'phone';
   const params = useLocalSearchParams<{ request?: string }>();
   const request = typeof params.request === 'string' ? params.request : '';
@@ -120,9 +121,12 @@ export default function Connect() {
       ) : done === 'declined' ? (
         <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 12 }}>{agent} can’t read or change anything. You can close this page.</T>
       ) : info?.status === 'expired' ? (
-        <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 12 }}>
-          Requests last 10 minutes and work once. Start again from your agent.
-        </T>
+        <View style={{ marginTop: 12, gap: 20 }}>
+          <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2 }}>
+            Requests last 10 minutes and work once. Start again from your agent.
+          </T>
+          <CTA variant="second" label="Return to Numa Shared" onPress={() => router.replace('/')} />
+        </View>
       ) : pending ? (
         <>
           <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 12 }}>

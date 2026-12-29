@@ -354,9 +354,12 @@ function AddBody({ h, spec, draft, set, t, pop }: {
       ) : null}
     </>
   );
+  const ctaSpoken = ctaLabel === 'Try again'
+    ? `Try again, ${edit ? 'save changes' : 'add'} ${money(amount)}`
+    : ctaLabel === 'Save changes' ? `Save changes, ${money(amount)}` : ctaLabel;
   const cta = (
     <CTA variant={edit ? 'primary' : 'add'} label={ctaLabel} disabled={!canSave} onPress={save}
-      accessibilityLabel={exact?.problem ? ctaLabel : amount > 0 ? (edit ? `Save changes, ${money(amount)}` : `Add ${money(amount)}`) : 'Type an amount first'}
+      accessibilityLabel={ctaSpoken}
       right={pop && canSave && !edit ? <Kbd paper label="↵" /> : undefined} />
   );
   const receipt = (

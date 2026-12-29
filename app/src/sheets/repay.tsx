@@ -157,9 +157,10 @@ function RepayBody({ h, spec, groups, setGroups, t }: {
 
   // ---------- wording ----------
 
-  let headText = 'Numa Shared only records it.';
-  if (owed > 0 && amount > 0 && amount < owed) headText = `Part of ${money(owed)}. Numa Shared only records it.`;
-  else if (owed > 0 && amount > owed) headText = `More than the ${money(owed)} owed. Numa Shared only records it.`;
+  const notice = 'Record only. No money moves here.';
+  let headText = notice;
+  if (owed > 0 && amount > 0 && amount < owed) headText = `Part of ${money(owed)}. ${notice}`;
+  else if (owed > 0 && amount > owed) headText = `More than the ${money(owed)} owed. ${notice}`;
 
   let line: Line = { lead: '', strong: '' };
   let afterLeft = 'After this';

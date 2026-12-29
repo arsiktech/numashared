@@ -50,7 +50,7 @@ export default function CardSyncScreen() {
   if (!h) return <Redirect href="/welcome" />;
   if (!h.sync || h.sync.setup) {
     return (
-      <SettingsShell title="Card sync" back="Settings" active="household">
+      <SettingsShell title="Card sync" back="Settings" active="cards">
         <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 12 }}>Share {h.name} first. Card sync adds spends for everyone in a shared household.</T>
       </SettingsShell>
     );
@@ -91,7 +91,7 @@ export default function CardSyncScreen() {
   ) : null;
 
   return (
-    <SettingsShell title="Card sync" back="Settings" active="household" footer={footer}>
+    <SettingsShell title="Card sync" back="Settings" active="cards" footer={footer}>
       <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 8, paddingHorizontal: 4 }}>
         Spends on the cards below are added as “{actorGroup ? nameOf(h, actorGroup) : 'You'} paid”, entirely for whoever uses the card. Spends on any other card are ignored and never stored.
       </T>

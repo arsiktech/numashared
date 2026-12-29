@@ -10,6 +10,7 @@ import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop, Circle as SvgCir
 import { fonts, orb, radius, alpha, isWeb, type GroupTone } from './tokens';
 import { TEXT_CAP } from './textScale';
 import { useTheme } from './theme';
+import { webPressProps } from './webPress';
 import { Plus } from './icons';
 
 export const haptic = {
@@ -36,6 +37,7 @@ export const Press = forwardRef<View, PressProps>(function Press({ style, noScal
     <Pressable
       ref={ref}
       accessibilityRole={p.accessibilityRole ?? 'button'}
+      {...(isWeb ? webPressProps(p) : {})}
       {...p}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         style,
@@ -154,7 +156,7 @@ export function TChip({ label, amount, on, onPress, tone, leading, accessibility
   leading?: ReactNode; accessibilityLabel?: string;
 }) {
   return (
-    <Press onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: !!on }}
+    <Press onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }}
       accessibilityLabel={accessibilityLabel ?? (amount ? `${label}, ${amount}` : label)} style={s.target}>
       <View style={[s.tchip, { minHeight: 36, paddingHorizontal: 14, backgroundColor: on ? tone.ink : alpha(tone.ink, 0.09) }]}>
         {leading}
@@ -169,7 +171,7 @@ export function TChip({ label, amount, on, onPress, tone, leading, accessibility
 export function Chip({ label, on, onPress, leading }: { label: string; on?: boolean; onPress?: () => void; leading?: ReactNode }) {
   const { c } = useTheme();
   return (
-    <Press onPress={onPress} accessibilityState={{ selected: !!on }} accessibilityLabel={label} style={s.target}>
+    <Press onPress={onPress} accessibilityState={{ selected: on }} accessibilityLabel={label} style={s.target}>
       <View style={[s.chip, { borderRadius: 18, backgroundColor: on ? c.ink : c.chip }]}>
         {leading}
         <T style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: on ? c.bg : c.ink }}>{label}</T>

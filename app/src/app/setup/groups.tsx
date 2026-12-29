@@ -97,7 +97,7 @@ export default function Groups() {
       footer={<CTA label={saving ? 'Saving…' : fixed ? 'Done' : 'Continue'} disabled={saving} onPress={done} />}>
       <T style={{ fontSize: 15, lineHeight: 21, color: c.ink2, marginTop: 12 }}>
         People who share money, like a couple, go in one group and have one balance. Balances are between groups.
-        {fixed ? '' : ' You can change this until the first expense is added.'}
+        {fixed ? '' : ' Groups are fixed once you record money.'}
       </T>
       {hint ? <T accessibilityLiveRegion="polite" style={{ fontSize: 14, fontFamily: fonts.semibold, color: c.ink, marginTop: 12 }}>{hint}</T> : null}
 
@@ -146,7 +146,7 @@ export default function Groups() {
             if (sel) move(sel, 'new');
             else { setPendingNew(!pendingNew); haptic.tap(); }
           }} disabled={arr.length >= MAX_GROUPS} accessibilityState={{ disabled: arr.length >= MAX_GROUPS, selected: pendingNew }}
-            accessibilityLabel={arr.length >= MAX_GROUPS ? `New group. Up to ${MAX_GROUPS} groups` : sel ? `Put ${nm(sel)} in a new group` : 'New group'}
+            accessibilityLabel={arr.length >= MAX_GROUPS ? `New group. Up to ${MAX_GROUPS} groups` : sel ? `Put ${nm(sel)} in a new group` : pendingNew ? 'Cancel new group' : 'New group'}
             style={{ minHeight: 56, borderRadius: 22, borderWidth: 1.5, borderStyle: 'dashed', borderColor: pendingNew ? c.ink : c.ink3,
               backgroundColor: pendingNew ? c.chip : 'transparent', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 }}>
             <Plus size={18} color={arr.length >= MAX_GROUPS ? c.ink3 : c.ink2} />

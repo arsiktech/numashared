@@ -67,9 +67,9 @@ function HouseholdGroup() {
       <NameRow />
       <SRow first={false} label="Currency" icon={<Lock size={22} color={c.ink2} />}
         value={isAndroid && !desk ? currencyLabel(h.currency) : `${currencyLabel(h.currency)}`}
-        sub={locked ? (isAndroid && !desk ? 'fixed' : h.sync && !hasFinancialHistory(h) ? 'Fixed once shared' : 'Fixed after the first expense') : 'Fixed once the first expense is added or the household is shared'}
+        sub={locked ? (isAndroid && !desk ? 'fixed' : h.sync && !hasFinancialHistory(h) ? 'Fixed once shared' : 'Fixed once money is recorded') : 'Fixed once money is recorded or the household is shared'}
         right={!isAndroid || desk ? (locked ? <Lock size={16} color={c.ink2} /> : null) : undefined}
-        onPress={locked ? undefined : () => setPickCurrency(!pickCurrency)}
+        expanded={locked ? undefined : pickCurrency} onPress={locked ? undefined : () => setPickCurrency(!pickCurrency)}
         a11y={`Currency, ${currencyLabel(h.currency)}${locked ? (hasFinancialHistory(h) ? ', fixed because money is recorded' : ', fixed because the household is shared') : '. Change'}`} />
       {pickCurrency && !locked ? CURRENCIES.map((cur) => (
         <SRow key={cur.code} label={cur.name} value={cur.code} chevron={false}
@@ -134,7 +134,7 @@ function YouGroup() {
       <SRow first label="Hide amounts" sub="Hide numbers on Home and History" icon={<Eye size={22} color={c.ink2} />} a11y="Hide amounts"
         right={<Toggle label="Hide amounts" value={prefs.hideAmounts} android={isAndroid} onChange={(v) => setPrefs({ hideAmounts: v })} />} />
       <SRow label="Appearance" value={isAndroid && !desk ? undefined : names[prefs.appearance]} sub={isAndroid && !desk ? names[prefs.appearance] : undefined}
-        icon={<Moon size={22} color={c.ink2} />} onPress={() => setOpen(!open)} a11y={`Appearance, ${names[prefs.appearance]}. ${open ? 'Close' : 'Change'}`} />
+        icon={<Moon size={22} color={c.ink2} />} expanded={open} onPress={() => setOpen(!open)} a11y={`Appearance, ${names[prefs.appearance]}. ${open ? 'Close' : 'Change'}`} />
       {open ? (
         <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={{ borderBottomWidth: 1, borderBottomColor: c.hair, paddingVertical: 4 }}>
           {(['system', 'light', 'dark'] as Appearance[]).map((a) => {
@@ -160,10 +160,10 @@ function NotificationsRow() {
   const prefs = useStore((s) => s.prefs);
   const session = useSession();
   const canPush = !!session && !isAndroid && !isWeb;
-  const sub = canPush ? 'When someone adds, edits or repays' : session ? 'On iPhone for now' : 'After you sign in';
+  const sub = canPush ? 'When someone adds, edits or repays' : isWeb || isAndroid ? 'Available on iPhone after sign-in' : 'After you sign in';
   return (
     <SRow label="Notifications" sub={sub} icon={<Bell size={22} color={c.ink2} />} a11y={`Notifications, ${sub}`} last
-      right={<Toggle label="Notifications" value={prefs.notifications && canPush} android={isAndroid}
+      right={<Toggle label={canPush ? 'Notifications' : `Notifications. ${sub}`} value={prefs.notifications && canPush} android={isAndroid}
         onChange={async (v) => {
           if (!canPush) { showToast(sub); return; }
           setPrefs({ notifications: v });
@@ -287,7 +287,7 @@ function LeaveRow({ last }: { last?: boolean }) {
   return (
     <View>
       <SRow label={label} danger chevron={false} icon={<VoidX size={22} color={c.bad} />} last={last && !confirm}
-        sub={confirm ? undefined : sub} onPress={() => setConfirm(!confirm)} a11y={label} />
+        expanded={confirm} sub={confirm ? undefined : sub} onPress={() => setConfirm(!confirm)} a11y={label} />
       {confirm ? (
         <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
           <T style={{ fontSize: 14.5, lineHeight: 20, color: c.ink }}>{question}</T>

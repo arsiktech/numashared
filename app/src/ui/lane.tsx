@@ -12,7 +12,7 @@ import { TEXT_CAP } from './textScale';
 
 const WINDOW = 8000;
 
-export function UndoLane() {
+export function UndoLane({ onUndone }: { onUndone?: () => void }) {
   const { c, layout } = useTheme();
   const insets = useSafeAreaInsets();
   const last = useStore((s) => s.recent[s.recent.length - 1] ?? null);
@@ -43,6 +43,7 @@ export function UndoLane() {
         <Press accessibilityLabel={`Undo ${last.label}`} onPress={() => {
           quietOpens(500);
           const ok = undo(last.eventId);
+          if (ok) onUndone?.();
           haptic.medium();
           showToast(ok ? 'Undone. Nothing was shared.' : 'Already shared. Void it from history.');
         }} style={{ minHeight: 44, paddingLeft: 10, paddingRight: 16, borderRadius: 22, backgroundColor: alpha(c.laneInk, 0.14), flexDirection: 'row', alignItems: 'center', gap: 8 }}>
