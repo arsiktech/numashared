@@ -206,7 +206,8 @@ function Knob({ label, value, left, height, pxPerCent, pair, onMove }: {
       {...(isWeb ? { tabIndex: 0 as const, onKeyDown: (e: KeyboardEvent) => adjustShare(e, pair[0], pair[0] + pair[1], onMove) } : {})}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => onMove(pair[0] + (e.nativeEvent.actionName === 'increment' ? 100 : -100))}
-      style={{ position: 'absolute', left: left - 22, top: -6, width: 44, height: height + 12, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ position: 'absolute', left: left - 22, top: -6, width: 44, height: height + 12,
+        outlineOffset: isWeb ? -14 : undefined, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 6, height: height - 10, borderRadius: 3, backgroundColor: c.ink, borderWidth: 0, shadowColor: c.bg, shadowOpacity: 1, shadowRadius: 0, shadowOffset: { width: 0, height: 0 } }} />
     </View>
   );

@@ -3,7 +3,7 @@
 import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UNDO_WINDOW_MS } from '@/core/undo';
 import { todayISO } from '@/store/ids';
@@ -18,7 +18,7 @@ import { Bands } from '@/features/home/bands';
 import { OrbButton, RecordRow } from '@/features/records';
 import type { LedgerRecord } from '@/core/types';
 import { dayLabel, sameDay } from '@/features/history/model';
-import { requestHistorySearch } from '@/features/history/search';
+import { closeHistorySearch, requestHistorySearch } from '@/features/history/search';
 import { SyncLine } from '@/features/home/syncline';
 import { HistoryThread } from '@/features/history/thread';
 import { RecordDetail } from '@/features/detail/content';
@@ -77,7 +77,24 @@ function PhoneHome({ freshIds }: { freshIds: Set<string> }) {
     const r = interpolate(y.value, [gap - 30, gap], [26, 0], Extrapolation.CLAMP);
     return { borderTopLeftRadius: r, borderTopRightRadius: r };
   });
-  const search = () => { requestHistorySearch(); router.push('/history'); };
+  const searchButton = useRef<View>(null);
+  const returningFromSearch = useRef(false);
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused || !returningFromSearch.current) return;
+    returningFromSearch.current = false;
+    closeHistorySearch();
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+    if (isWeb) {
+      const frame = requestAnimationFrame(() => searchButton.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [focused]);
+  const search = () => {
+    returningFromSearch.current = true;
+    requestHistorySearch();
+    router.push('/history');
+  };
   useWebShortcuts({ search });
   if (!h || !ledger) return null;
   const freshRecord = new Set(h.events.filter((e) => freshIds.has(e.id)).map((e) => ('recordId' in e ? e.recordId : '')));
@@ -133,7 +150,7 @@ function PhoneHome({ freshIds }: { freshIds: Set<string> }) {
                   )}
                   {docked ? <T accessibilityRole="header" style={{ fontFamily: fonts.bold, fontSize: 17 }}>History</T> : null}
                   {ledger.records.length ? (
-                    <Press accessibilityRole="button" accessibilityLabel="Search history" onPress={search} style={{ minHeight: 44, minWidth: docked ? 92 : undefined, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                    <Press ref={searchButton} accessibilityRole="button" accessibilityLabel="Search history" onPress={search} style={{ minHeight: 44, minWidth: docked ? 92 : undefined, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
                       <Search size={18} color={c.ink} />
                       {docked ? null : <T style={{ fontSize: 16, fontFamily: fonts.medium }}>Search</T>}
                     </Press>

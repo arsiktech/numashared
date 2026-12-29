@@ -122,6 +122,10 @@ export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): (
     const parent = sheets.at(-1);
     if (!parent) {
       opener = page?.opener ?? null;
+      // Recording the final repayment removes its button. Return to the updated balance.
+      if (page?.root && (!opener?.isConnected || opener === doc.body)) {
+        opener = tabStops(page.root).find((el) => el.getAttribute('data-sheet-return') === 'true') ?? null;
+      }
       page = undefined;
     }
     const target = opener?.isConnected && (!parent || parent.contains(opener)) ? opener : parent;

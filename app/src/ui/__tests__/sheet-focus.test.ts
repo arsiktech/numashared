@@ -255,3 +255,15 @@ test('unmounting the page with an open sheet restores the detached element too',
   expect(page.getAttribute('aria-hidden')).toBeNull();
   expect(doc.mutations.size).toBe(0);
 });
+
+test('settling removes the repayment button, so focus returns to the visible balance', () => {
+  const { doc, root, opener } = fixture();
+  const copy = new Control(doc), balance = new Control(doc);
+  for (const control of [copy, balance]) control.setAttribute('data-sheet-return', 'true');
+  copy.hidden = true;
+  doc.page.children = [copy, balance];
+  const release = own(root, opener);
+  opener.isConnected = false;
+  release();
+  expect(doc.activeElement).toBe(balance);
+});
