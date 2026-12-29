@@ -25,7 +25,7 @@ export function SheetHost() {
       {sheets.map((spec) => {
         const onClosed = () => closeSheet(spec.key);
         if (frozen && ['add', 'repay', 'void', 'flag'].includes(spec.type)) {
-          return <Sheet key={spec.key} origin={spec.origin} onClosed={onClosed} height="auto" label="Read-only history"><ReadOnlyBody /></Sheet>;
+          return <Sheet key={spec.key} spec={spec} onClosed={onClosed} height="auto" label="Read-only history"><ReadOnlyBody /></Sheet>;
         }
         switch (spec.type) {
           case 'add': return <AddSheet key={spec.key} spec={spec} onClosed={onClosed} />;

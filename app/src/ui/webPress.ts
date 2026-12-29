@@ -8,8 +8,16 @@ export function webPressProps({ accessibilityRole: role = 'button', accessibilit
     'aria-expanded': state?.expanded,
     'aria-selected': role === 'tab' ? state?.selected : undefined,
     'aria-pressed': role === 'button' ? state?.selected : undefined,
+    onKeyDownCapture: blockRepeatedEnter,
     onKeyDown: !disabled && (role === 'link' || role === 'radio' || role === 'switch') ? activate : undefined,
   };
+}
+
+// Capture before PressResponder arms a keyup and before a native button generates a click.
+function blockRepeatedEnter(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'Enter' || !e.repeat) return;
+  e.preventDefault();
+  e.stopPropagation();
 }
 
 // PressResponder handles buttons and Enter on radios/switches. A router link

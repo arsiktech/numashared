@@ -11,6 +11,7 @@ import { fonts, orb, radius, alpha, isWeb, type GroupTone } from './tokens';
 import { TEXT_CAP } from './textScale';
 import { useTheme } from './theme';
 import { webPressProps } from './webPress';
+import { useSheet } from './sheet-context';
 import { Plus } from './icons';
 
 export const haptic = {
@@ -32,13 +33,15 @@ export function T({ style, ...p }: TextProps & { style?: StyleProp<TextStyle>; d
 
 type PressProps = Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; children?: ReactNode; noScale?: boolean };
 
-export const Press = forwardRef<View, PressProps>(function Press({ style, noScale, children, ...p }, ref) {
+export const Press = forwardRef<View, PressProps>(function Press({ style, noScale, children, onPress, ...p }, ref) {
+  const { canAct } = useSheet();
   return (
     <Pressable
       ref={ref}
       accessibilityRole={p.accessibilityRole ?? 'button'}
       {...(isWeb ? webPressProps(p) : {})}
       {...p}
+      onPress={onPress && ((event) => { if (canAct()) onPress(event); })}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         style,
         pressed && !noScale ? { transform: [{ scale: 0.96 }] } : null,

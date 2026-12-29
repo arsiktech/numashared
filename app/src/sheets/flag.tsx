@@ -17,7 +17,7 @@ export function FlagSheet({ spec, onClosed }: SheetProps<'flag'>) {
   useEffect(() => { if (!ok) onClosed(); }, [ok, onClosed]);
   if (!h || !r || !ok) return null;
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} height="auto" label="Flag this repayment?">
+    <Sheet spec={spec} onClosed={onClosed} height="auto" label="Flag this repayment?">
       <ConfirmBody title="Flag this repayment?" sub={recordSummary(h, r)} needsReason={false} otherPlaceholder="What looks wrong?"
         reasons={['Wrong amount', 'Never arrived', 'Duplicate', 'Other']}
         explain="A flagged repayment is fixed by a linked correction. Both stay in history."

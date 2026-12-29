@@ -44,11 +44,13 @@ export function escapeSheet(e: Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 
 
 /** RN Web TextInput stops bubbling before calling onKeyPress. */
 export function forwardSheetInputKey(e: {
-  nativeEvent: { key: string; isComposing?: boolean };
+  nativeEvent: { key: string; isComposing?: boolean; repeat?: boolean };
   isDefaultPrevented: () => boolean;
   preventDefault: () => void;
   stopPropagation: () => void;
 }, close: () => void) {
+  // RN Web checks preventDefault before calling onSubmitEditing.
+  if (e.nativeEvent.key === 'Enter' && e.nativeEvent.repeat) { e.preventDefault(); return; }
   escapeSheet({
     key: e.nativeEvent.key,
     defaultPrevented: e.isDefaultPrevented(),

@@ -18,7 +18,7 @@ import type { SheetProps } from './host';
 
 export function HouseholdsSheet({ spec, onClosed }: SheetProps<'households'>) {
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} height="auto" label="Your households">
+    <Sheet spec={spec} onClosed={onClosed} height="auto" label="Your households">
       <Body />
     </Sheet>
   );

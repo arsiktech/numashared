@@ -190,6 +190,12 @@ test('one Escape dismisses a field without a preliminary blur', () => {
   expect(event.target.blur).not.toHaveBeenCalled();
 });
 
+test('a held Enter cannot submit a sheet note or confirmation reason', () => {
+  const event = { nativeEvent: { key: 'Enter', repeat: true }, isDefaultPrevented: () => false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  forwardSheetInputKey(event, vi.fn());
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+});
+
 test('field forwarding preserves typing, navigation, handled keys and composition cancellation', () => {
   const close = vi.fn();
   const forward = (key: string, isComposing = false, prevented = false) => {

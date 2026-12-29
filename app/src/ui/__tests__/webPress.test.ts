@@ -2,6 +2,18 @@ import type { KeyboardEvent } from 'react';
 import { expect, test, vi } from 'vitest';
 import { webPressProps } from '../webPress';
 
+test('a held Enter cannot activate a launcher or confirm button again', () => {
+  const props = webPressProps({ accessibilityRole: 'button' });
+  const activate = vi.fn();
+  for (const repeat of [false, true, true]) {
+    const event = { key: 'Enter', repeat, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    props.onKeyDownCapture?.(event as unknown as KeyboardEvent<HTMLElement>);
+    if (!event.preventDefault.mock.calls.length) activate();
+    expect(event.stopPropagation).toHaveBeenCalledTimes(repeat ? 1 : 0);
+  }
+  expect(activate).toHaveBeenCalledOnce();
+});
+
 test('web controls expose false states and distinguish choices from toggle buttons', () => {
   const radio = webPressProps({ accessibilityRole: 'radio', accessibilityState: { checked: false, selected: false } });
   expect(radio['aria-checked']).toBe(false);

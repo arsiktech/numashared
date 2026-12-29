@@ -19,7 +19,7 @@ export function VoidSheet({ spec, onClosed }: SheetProps<'void'>) {
   const amount = r.kind === 'expense' ? r.expense!.amount : r.kind === 'settlement' ? r.settlement!.amount : r.opening!.entries.reduce((a, e) => a + e.amount, 0);
   const title = r.kind === 'expense' ? `Void ${quotedTitle(r)}?` : r.kind === 'settlement' ? 'Void this repayment?' : 'Void the opening balance?';
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} height="auto" label={title}>
+    <Sheet spec={spec} onClosed={onClosed} height="auto" label={title}>
       <ConfirmBody title={title} sub={recordSummary(h, r)} needsReason otherPlaceholder="What happened?"
         reasons={['Duplicate', 'Wrong amount', 'Not shared', 'Other']}
         explain="It stays in history, crossed out, and stops counting. Everyone sees it was voided. You can restore it."
