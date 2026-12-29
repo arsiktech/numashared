@@ -6,9 +6,9 @@
 // stays in view while typing. A short screen (a phone in landscape) scrolls the whole sheet instead.
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { TextInput, View, type TextStyle } from 'react-native';
-import { applyKey, categoryLabel, currencyDigits, formatMoney, inputFromCents, parseInput, typeAmount, type Key } from '@/core';
+import { categoryLabel, currencyDigits, formatMoney, inputFromCents, parseInput, typeAmount, type Key } from '@/core';
 import type { Category, ExpenseContent, Household, ID, LedgerEvent } from '@/core/types';
-import { addExpense, groupOfPerson, ledgerOf, reviseExpense, SaveError, yourGroup } from '@/store/store';
+import { activeHousehold, addExpense, getState, groupOfPerson, ledgerOf, reviseExpense, SaveError, yourGroup } from '@/store/store';
 import { showToast, useUI, type OpenSheet } from '@/store/ui';
 import { todayISO } from '@/store/ids';
 import { CategoryIcon, Plus, Warn } from '@/ui/icons';
@@ -22,12 +22,13 @@ import { alpha, fonts, isWeb, type GroupTone } from '@/ui/tokens';
 import { cappedSize, TEXT_CAP } from '@/ui/textScale';
 import { initials, nameOf, personName, useHousehold } from '@/features/hooks';
 import {
-  activeGroups, CATEGORIES, changeLine, draftFromSplit, draftShares, equalDraft, isCustom, percentLabel, simulate,
-  sizesDiffer, splitFor, standingLine, suggestionsFor, withExactShare, withoutErasedText, type Line, type SplitDraft, type Suggestion,
+  activeGroups, CATEGORIES, changeLine, draftFromSplit, draftShares, editShare, equalDraft, isCustom, matchesDraft, percentLabel, simulate,
+  sizesDiffer, splitFor, standingLine, suggestionsFor, withoutErasedText, type Line, type ShareEditor, type SplitDraft, type Suggestion,
 } from '@/features/add/draft';
 import {
-  AfterRow, amountSize, ChipRow, DateRow, Kbd, keyHeight, NoteLine, PersonDot, Receipt, ReceiptHead, SheetTop, useWebKeys,
+  AfterRow, amountSize, ChipRow, DateRow, Kbd, keyHeight, NoteLine, PersonDot, Receipt, SheetTop, useWebKeys,
 } from '@/features/add/parts';
+import { SplitHeading } from '@/features/add/split-heading';
 import type { SheetProps } from './host';
 import { useContract } from '@/sync/contract';
 
@@ -41,6 +42,7 @@ type Draft = {
   note: string;
   date: string;
   split: SplitDraft;
+  exact?: ShareEditor | null;
   /** The suggestion that filled the draft, until the amount is typed over. */
   sugKey: string | null;
   reason: string | null;
@@ -68,29 +70,36 @@ function initialDraft(h: Household, spec: Extract<OpenSheet, { type: 'add' }>): 
     else title = preset.category;
     catChosen = true;
   }
-  const payerId = preset?.payerId && h.people.some((p) => p.id === preset.payerId) ? preset.payerId : h.youId;
+  const payerId = preset?.payerId ?? h.youId;
   return { payerId, input: '', category, catChosen, title, note: '', date: todayISO(), split: equalDraft(), sugKey: null, reason: null };
 }
 
+function householdChanged(close: () => void) {
+  showToast('Household changed. Reopen the expense to check who paid.');
+  close();
+}
 
 export function AddSheet({ spec, onClosed }: SheetProps<'add'>) {
   const { h } = useHousehold();
-  useEffect(() => { if (!h) onClosed(); }, [h, onClosed]);
+  useEffect(() => { if (!h) householdChanged(onClosed); }, [h, onClosed]);
   if (!h) return null;
   return <AddSheetFor h={h} spec={spec} onClosed={onClosed} />;
 }
 
 function AddSheetFor({ h, spec, onClosed }: { h: Household } & SheetProps<'add'>) {
   const { tone, layout } = useTheme();
+  const [opened] = useState(h);
   const [draft, setDraft] = useState(() => initialDraft(h, spec));
+  const stale = !matchesDraft(opened, h, draft.payerId);
+  useEffect(() => { if (stale) householdChanged(onClosed); }, [stale, onClosed]);
+  if (stale) return null;
   const edit = !!(spec.editRecordId && ledgerOf(h).byId[spec.editRecordId]?.expense);
-  const payer = h.people.some((p) => p.id === draft.payerId) ? draft.payerId : h.youId;
-  const t = tone(groupOfPerson(h, payer));
+  const t = tone(groupOfPerson(h, draft.payerId));
   const pop = layout === 'desk' && !!spec.origin;
   return (
     <Sheet origin={spec.origin} onClosed={onClosed} background={t.band} washTo={t.band} popover={pop} height={pop ? 'auto' : 'full'}
       label={edit ? 'Edit expense' : 'New expense'}>
-      <AddBody h={h} spec={spec} draft={{ ...draft, payerId: payer }} set={setDraft} t={t} pop={pop} />
+      <AddBody h={h} spec={spec} draft={draft} set={setDraft} t={t} pop={pop} />
     </Sheet>
   );
 }
@@ -113,13 +122,20 @@ function AddBody({ h, spec, draft, set, t, pop }: {
 
   const [panel, setPanel] = useState<Panel>(null);
   const [noteEditing, setNoteEditing] = useState(false);
-  const [exact, setExact] = useState<{ id: ID; input: string } | null>(null);
+  const exact = draft.exact ?? null;
+  // Physical keys can arrive together before the next render, including a final Enter.
+  const liveExact = useRef(exact);
+  const setExact = (next: ShareEditor | null, split: SplitDraft) => {
+    liveExact.current = next;
+    set((d) => ({ ...d, exact: next, split }));
+  };
   const [error, setError] = useState<'save' | string | null>(null);
   const [newCat, setNewCat] = useState('');
   const [midH, setMidH] = useState(0);
   // Measured too little room for four rows of 44 pt keys (a short phone with a long sentence):
   // scroll the whole sheet instead of hiding the top row. Checked again when the screen changes.
   const [cramped, setCramped] = useState<number | null>(null);
+  const [scrollReceipt, setScrollReceipt] = useState<number | null>(null);
   const noteRef = useRef<TextInput>(null);
   const typed = useRef<{ keys: Key[]; input: string }>({ keys: [], input: '' });
   const live = useRef({ input: draft.input, sug: !!draft.sugKey });
@@ -165,18 +181,24 @@ function AddBody({ h, spec, draft, set, t, pop }: {
     return JSON.stringify(was) !== contentKey;
   }, [h, original, contentKey]);
 
-  const canSave = amount > 0 && !!sim?.ledger && changed;
+  const canSave = amount > 0 && !!sim?.ledger && changed && !exact?.problem;
 
   // ---------- actions ----------
 
+  // All focus changes and split replacements go through here. Only the keypad may
+  // correct an error. A callback queued before the last key cannot dismiss it either.
+  const changeSplit = (split = draft.split, editId?: ID) => {
+    if (liveExact.current !== exact || exact?.problem) { haptic.warn(); return false; }
+    setExact(editId === undefined ? null : { id: editId, input: '', before: split }, split);
+    return true;
+  };
+
   const onKey = (k: Key) => {
     if (error && error !== 'save') setError(null);
-    if (exact) {
-      const next = applyKey(exact.input, k, cur);
-      const v = parseInput(next, cur) ?? 0;
-      if (v > amount) { haptic.warn(); return; }
-      setExact({ id: exact.id, input: next });
-      if (next !== '') set((d) => ({ ...d, split: withExactShare(h, d.split, amount, exact.id, v) }));
+    if (liveExact.current) {
+      const { editor, split } = editShare(h, amount, liveExact.current, k);
+      if (editor.problem) haptic.warn();
+      setExact(editor, split);
       return;
     }
     if (panel === 'payer' || panel === 'date') setPanel(null);
@@ -203,7 +225,8 @@ function AddBody({ h, spec, draft, set, t, pop }: {
 
   const save = async () => {
     if (saving.current) return;
-    if (!canSave) { haptic.warn(); return; }
+    if (!matchesDraft(h, activeHousehold(getState()), draft.payerId)) { householdChanged(close); return; }
+    if (!canSave || liveExact.current !== exact) { haptic.warn(); return; }
     saving.current = true;
     try {
       if (original && spec.editRecordId) await reviseExpense(h, spec.editRecordId, content, draft.reason ?? undefined, `${what} edited · ${money(amount)}`);
@@ -227,8 +250,8 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   useWebKeys(isTop && panel !== 'newcat', { onKey, onEnter: save, onTab: details ? focusNote : undefined });
 
   const pickSuggestion = (s: Suggestion) => {
+    if (!changeSplit()) return;
     haptic.tick();
-    setExact(null);
     if (draft.sugKey === s.key) { set((d) => ({ ...d, sugKey: null, input: '' })); return; }
     set((d) => ({ ...d, category: s.category, title: s.title ?? '', catChosen: true, input: inputFromCents(s.amount, cur), sugKey: s.key }));
   };
@@ -246,44 +269,46 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   };
 
   const toggleGroup = (id: ID) => {
-    if (exact) { setExact(null); return; }
     const out = draft.split.out.includes(id) ? draft.split.out.filter((x) => x !== id) : [...draft.split.out, id];
-    if (out.length >= h.groups.length) { haptic.warn(); return; }
-    haptic.tick();
-    set((d) => ({ ...d, split: { ...d.split, out, custom: null } }));
+    if (out.length >= h.groups.length) { haptic.warn(); showToast('Choose at least one group.'); return; }
+    if (changeSplit({ ...draft.split, out, custom: null })) haptic.tick();
   };
 
   const startExact = (id: ID) => {
-    if (amount <= 0 || draft.split.out.includes(id) || active.length < 2) { haptic.warn(); return; }
+    if (amount <= 0 || active.length < 2 || !active.some((g) => g.id === id)) { haptic.warn(); return; }
+    if (exact?.id === id || !changeSplit(draft.split, id)) return;
     haptic.tick();
     setPanel(null);
-    setExact({ id, input: '' });
   };
 
-  const resetEqual = () => { setExact(null); set((d) => ({ ...d, split: { ...d.split, custom: null } })); };
+  const resetEqual = () => changeSplit({ ...draft.split, custom: null });
 
   // ---------- receipt wording ----------
 
   const outGroups = h.groups.filter((g) => draft.split.out.includes(g.id));
   let rhead: { left: string; right?: string; onRight?: () => void };
-  if (exact || custom) {
+  if (exact) {
+    const prefix = exact.input ? `Typing ${exact.input}` : '';
+    const hint = exact.problem ? [prefix, 'Backspace to correct'].filter(Boolean).join(' · ') : prefix || 'Type or tap another group';
+    rhead = { left: `Share for ${nameOf(h, exact.id)}`, right: hint };
+  } else if (custom) {
     const pct = percentLabel(shares, active.map((g) => g.id), amount);
     rhead = { left: pct ? `Custom split · ${pct}` : 'Custom split', right: 'Reset to equal', onRight: resetEqual };
   } else if (outGroups.length) {
     rhead = {
       left: `Split equally · ${active.length} of ${h.groups.length}`,
       right: outGroups.length === 1 ? `Add ${nameOf(h, outGroups[0])} back` : 'Add everyone back',
-      onRight: () => { haptic.tick(); set((d) => ({ ...d, split: { ...d.split, out: [], custom: null } })); },
+      onRight: () => { if (changeSplit({ ...draft.split, out: [], custom: null })) haptic.tick(); },
     };
   } else if (sizesDiffer(h, active)) {
     const byGroup = draft.split.weighting === 'group';
     rhead = {
       left: byGroup ? 'Split equally between groups' : 'Split equally per person',
       right: byGroup ? 'Per person instead' : 'Per group instead',
-      onRight: () => { haptic.tick(); set((d) => ({ ...d, split: { ...d.split, weighting: byGroup ? 'person' : 'group', custom: null } })); },
+      onRight: () => { if (changeSplit({ ...draft.split, weighting: byGroup ? 'person' : 'group', custom: null })) haptic.tick(); },
     };
   } else {
-    rhead = { left: 'Split equally', right: h.groups.length > 1 && amount > 0 ? 'Drag to change' : undefined };
+    rhead = { left: 'Split equally', right: active.length > 1 ? (amount > 0 ? 'Drag to adjust · Tap to leave out' : 'Enter an amount to edit shares') : undefined };
   }
 
   const before = ledger.balances[mine.id] ?? 0;
@@ -296,15 +321,10 @@ function AddBody({ h, spec, draft, set, t, pop }: {
     const ch = edit ? changeLine(h, mine, before, after) : null;
     if (ch) { afterLeft = 'Change'; line = ch; } else line = standingLine(h, mine, after);
   }
-  if (!edit && sim?.ledger) {
-    if (exact) afterLeft = `Typing ${nameOf(h, exact.id)}’s share`;
-    else if (custom) afterLeft = 'Hold a share to type it';
-    else if (outGroups.length || h.groups.length > 2) afterLeft = 'Tap a name to leave them out';
-  }
 
   const segments: SplitSegment[] = h.groups.map((g) => ({
     groupId: g.id,
-    name: exact?.id === g.id ? `${nameOf(h, g)} · typing` : nameOf(h, g),
+    name: nameOf(h, g),
     tone: tone(g),
     share: shares[g.id] ?? 0,
     out: draft.split.out.includes(g.id),
@@ -312,16 +332,18 @@ function AddBody({ h, spec, draft, set, t, pop }: {
 
   // A phone (or narrow window) at an accessibility text size; the desk popover keeps its own layout.
   const large = largeText && !pop;
-  const ctaLabel = error === 'save' ? 'Try again' : amount <= 0 ? 'Type an amount' : edit ? 'Save changes' : `Add ${money(amount)}`;
+  const ctaLabel = exact?.problem ? 'Check the share' : error === 'save' ? 'Try again' : amount <= 0 ? 'Type an amount' : edit ? 'Save changes' : `Add ${money(amount)}`;
+  const editShares = amount > 0 && active.length > 1 ? () => exact ? changeSplit() : startExact(active[0].id) : undefined;
 
   // The split bar's labels grow up to TEXT_CAP.label, so the bar grows with them.
   const barH = large ? Math.round(44 * Math.min(fontScale, TEXT_CAP.label)) : pop || screenH < 740 ? 50 : 54;
   const split = (
     <>
-      <ReceiptHead left={rhead.left} right={rhead.right} onRight={rhead.onRight} />
+      <SplitHeading title={rhead.left} hint={rhead.right} onAction={rhead.onRight}
+        editing={!!exact} problem={exact?.problem} onToggle={editShares} />
       <SplitBar segments={segments} currency={cur} focusId={exact?.id ?? null} height={barH}
-        showKnobs={amount > 0 && !exact} onToggle={toggleGroup} onExact={startExact}
-        onShares={(s) => { setExact(null); set((d) => ({ ...d, split: { ...d.split, custom: s, customFor: amount } })); }} />
+        showKnobs={amount > 0 && !exact} onToggle={exact ? startExact : toggleGroup} onExact={startExact}
+        onShares={(s) => changeSplit({ ...draft.split, custom: s, customFor: amount })} />
       <AfterRow left={afterLeft} lead={line.lead} strong={line.strong} />
       {error ? (
         <Banner kind="bad" icon={<Warn size={20} color={c.bad} />}>
@@ -334,7 +356,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   );
   const cta = (
     <CTA variant={edit ? 'primary' : 'add'} label={ctaLabel} disabled={!canSave} onPress={save}
-      accessibilityLabel={amount > 0 ? (edit ? `Save changes, ${money(amount)}` : `Add ${money(amount)}`) : 'Type an amount first'}
+      accessibilityLabel={exact?.problem ? ctaLabel : amount > 0 ? (edit ? `Save changes, ${money(amount)}` : `Add ${money(amount)}`) : 'Type an amount first'}
       right={pop && canSave && !edit ? <Kbd paper label="↵" /> : undefined} />
   );
   const receipt = (
@@ -369,7 +391,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
     </View>
   );
   const amountView = (
-    <Press noScale onPress={() => { setExact(null); if (catOpen) setPanel(null); }} style={{ alignSelf: 'flex-start', marginTop: pop ? 2 : 4, marginBottom: 2 }}
+    <Press noScale onPress={() => { if (changeSplit() && catOpen) setPanel(null); }} style={{ alignSelf: 'flex-start', marginTop: pop ? 2 : 4, marginBottom: 2 }}
       accessibilityLabel={`Amount ${money(amount)}${edit && original && amount !== original.amount ? `, was ${money(original.amount)}` : ''}. Type to change`}>
       <BigAmount cents={amount} currency={cur} size={amtSize} scaled color={t.ink} caret={!exact && !noteEditing && panel !== 'newcat'} typed={draft.input} />
     </Press>
@@ -384,7 +406,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
       <T maxFontSizeMultiplier={TEXT_CAP.sentence} style={sentenceText}>for</T>
       {/* The guessed category is what gets saved, so it reads as chosen, not as a faded hint. */}
       <Word color={t.ink} size={wordSize} open={catOpen}
-        onPress={() => { haptic.tick(); setExact(null); setPanel(catOpen ? null : 'category'); }}
+        onPress={() => { if (changeSplit()) { haptic.tick(); setPanel(catOpen ? null : 'category'); } }}
         accessibilityLabel={`Category: ${what}. ${catOpen ? 'Close the list' : 'Change'}`}
         leading={draft.title.trim() ? undefined : <CategoryIcon category={draft.category} size={pop ? 22 : 26} color={t.ink} />}>
         {what}
@@ -519,13 +541,16 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   // Short screens (a phone in landscape): everything scrolls, with a keypad of fixed height, so
   // the keypad and Save are never cut off.
   if (isShortSheet(screenH) || cramped === screenH) {
-    // A phone in landscape scrolls everything; a short phone in portrait keeps the receipt and its
-    // Add button pinned at the bottom and scrolls only the sentence and keypad.
-    const pinned = !isShortSheet(screenH);
+    // Keep Add pinned in portrait only if the receipt leaves room for the four keypad rows.
+    const pinned = !isShortSheet(screenH) && scrollReceipt !== screenH;
     return (
       <View style={{ flex: 1 }}>
         {head}
-        <SheetScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled">
+        <SheetScrollView style={{ flex: 1, minHeight: 1 }} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled"
+          onLayout={(e) => {
+            const room = e.nativeEvent.layout.height;
+            if (pinned && room > 0 && room < 4 * SHORT_KEY_HEIGHT + 8) setScrollReceipt(screenH);
+          }}>
           <View style={{ paddingHorizontal: 22, paddingTop: 6 }}>
             {sentence}
             <View style={{ marginTop: 12 }}>{rows}</View>

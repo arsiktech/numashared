@@ -1,6 +1,6 @@
 // Pure helpers for the Add and Repay sheets: dates, suggestions, the split draft and the
 // "After this" preview. No React here, so the rules stay easy to read and test.
-import { allocateEqual, categoryLabel, formatMoney, isPlural, reduce, shares, standing } from '@/core';
+import { allocateEqual, applyKey, categoryLabel, currencyDigits, formatMoney, isPlural, parseInput, reduce, shares, standing, type Key } from '@/core';
 import type { Category, Cents, ExpenseContent, Group, Household, ID, Ledger, LedgerEvent, Split } from '@/core/types';
 import { isoToDate, todayISO } from '@/store/ids';
 import { nameOf } from '../hooks';
@@ -81,6 +81,17 @@ export type SplitDraft = {
 };
 
 export const equalDraft = (): SplitDraft => ({ out: [], weighting: 'group', custom: null, customFor: 0 });
+
+/** Recheck the live household at submit, even if React hasn't rendered the change yet. */
+export function matchesDraft(opened: Household, current: Household | null, payerId: ID): boolean {
+  return current !== null && opened.id === current.id && opened.youId === current.youId && opened.currency === current.currency
+    && current.people.some((p) => p.id === payerId)
+    && opened.groups.length === current.groups.length && opened.groups.every((group) => {
+      // A group can keep its ID when a member leaves, changing a per-person split.
+      const now = current.groups.find((g) => g.id === group.id);
+      return now?.memberIds.length === group.memberIds.length && group.memberIds.every((id) => now.memberIds.includes(id));
+    });
+}
 
 export function draftFromSplit(h: Household, split: Split, amount: Cents): SplitDraft {
   if (split.mode === 'equal') {
@@ -164,6 +175,40 @@ export function withExactShare(h: Household, d: SplitDraft, amount: Cents, group
   for (const id of others) rest[id] = current[id] ?? 0;
   const spread = others.length ? scaleShares(rest, amount - v, others) : {};
   return { ...d, custom: { ...spread, [groupId]: others.length ? v : amount }, customFor: amount };
+}
+
+export type ShareEditor = { id: ID; input: string; before: SplitDraft; problem?: string };
+
+/** Always distribute from the split at focus time. Reusing the last rounded result loses cents
+ * from neighbours as digits are typed, and makes deleting a digit irreversible. */
+export function editShare(h: Household, amount: Cents, editor: ShareEditor, key: Key): { editor: ShareEditor; split: SplitDraft } {
+  const { id, before } = editor;
+  const active = activeGroups(h, before);
+  if (amount <= 0 || active.length < 2 || !active.some((g) => g.id === id)) {
+    const problem = amount <= 0 ? 'Type an amount first.' : 'Choose a share from at least two groups.';
+    return { editor: { id, before, input: '', problem }, split: before };
+  }
+
+  const next = applyKey(editor.input, key, h.currency);
+  const digits = currencyDigits(h.currency);
+  const parsed = parseInput(next, h.currency);
+  // applyKey ignores a second separator, excess precision and digits beyond the amount cap.
+  const ignored = key !== 'back' && next === editor.input && !(key === '0' && next === '0');
+  let problem: string | undefined;
+  // Never reinterpret the rest of a rejected number as part of its shorter prefix.
+  // Only an explicit deletion can resume entry (e.g. 49.00 must not become 4.00).
+  if (editor.problem && key !== 'back') {
+    problem = editor.problem;
+  } else if (ignored && (key === '.' || next.includes('.'))) {
+    problem = digits ? `Use up to ${digits} decimal places.` : 'Use a whole amount.';
+  } else if (ignored || (parsed ?? 0) > amount) {
+    problem = `Enter ${formatMoney(amount, h.currency)} or less.`;
+  }
+
+  // A rejected key keeps both the last accepted prefix and its allocation.
+  const input = problem ? editor.input : next;
+  const value = problem ? parseInput(input, h.currency) : parsed;
+  return { editor: { id, before, input, problem }, split: value === null ? before : withExactShare(h, before, amount, id, value) };
 }
 
 /** "30 / 70" for two or three groups; empty for more. */
