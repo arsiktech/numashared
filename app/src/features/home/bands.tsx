@@ -54,7 +54,7 @@ export function Bands({ h, balances, hide, compact, tail }: { h: Household; bala
       ? `${partners.length ? 'Your group is' : 'You’re'} square. See the balance`
       : `${nameOf(h, mine)} ${bal < 0 ? 'owe' : 'get back'} ${money(h, Math.abs(bal), hide)}. See why`;
   const ticket = (
-    <Press accessibilityLabel={ticketLabel}
+    <Press accessibilityLabel={ticketLabel} sheetReturn="fallback"
       onPress={() => openSheet({ type: 'plan' })}
       style={[{ minHeight: 78, paddingHorizontal: 20, borderRadius: 39, backgroundColor: c.dark ? c.card : c.bg,
         flexDirection: 'row', alignItems: 'center', gap: 12,

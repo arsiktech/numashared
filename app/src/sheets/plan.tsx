@@ -5,7 +5,7 @@ import type { SheetProps } from './host';
 
 export function PlanSheet({ spec, onClosed }: SheetProps<'plan'>) {
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} label="Balance">
+    <Sheet spec={spec} onClosed={onClosed} label="Balance">
       <PlanContent />
     </Sheet>
   );

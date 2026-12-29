@@ -19,7 +19,7 @@ import type { SheetProps } from './host';
 
 export function SignOutSheet({ spec, onClosed }: SheetProps<'signout'>) {
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} height="auto" label="Sign out">
+    <Sheet spec={spec} onClosed={onClosed} height="auto" label="Sign out">
       <Body />
     </Sheet>
   );

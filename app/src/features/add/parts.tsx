@@ -239,12 +239,13 @@ type KeyHandlers = { onKey?: (k: Key) => void; onEnter?: () => void; onTab?: () 
  * saves, and Tab with nothing focused yet moves to the note. Text fields keep their own keys.
  */
 export function useWebKeys(enabled: boolean, handlers: KeyHandlers) {
+  const { canAct } = useSheet();
   const ref = useRef(handlers);
   ref.current = handlers;
   useEffect(() => {
     if (!isWeb || !enabled || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (!canAct() || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing) return;
       const t = e.target as HTMLElement | null;
       const editable = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       const h = ref.current;
@@ -264,10 +265,10 @@ export function useWebKeys(enabled: boolean, handlers: KeyHandlers) {
         const onButton = !!t && t !== document.body && (t.getAttribute('role') === 'button' || t.tagName === 'BUTTON');
         if (onButton) return;
         e.preventDefault();
-        h.onEnter();
+        if (!e.repeat) h.onEnter();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [enabled]);
+  }, [enabled, canAct]);
 }

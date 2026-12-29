@@ -28,6 +28,8 @@ class Control {
 }
 
 class FocusDocument {
+  page = new Control(this);
+  getElementById(id: string) { return id === 'numa-main' ? this.page : null; }
   activeElement: Control | null = null;
   listeners = new Map<string, Set<(event: unknown) => void>>();
   mutations = new Set<() => void>();
@@ -188,6 +190,12 @@ test('one Escape dismisses a field without a preliminary blur', () => {
   expect(event.target.blur).not.toHaveBeenCalled();
 });
 
+test('a held Enter cannot submit a sheet note or confirmation reason', () => {
+  const event = { nativeEvent: { key: 'Enter', repeat: true }, isDefaultPrevented: () => false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  forwardSheetInputKey(event, vi.fn());
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+});
+
 test('field forwarding preserves typing, navigation, handled keys and composition cancellation', () => {
   const close = vi.fn();
   const forward = (key: string, isComposing = false, prevented = false) => {
@@ -199,4 +207,95 @@ test('field forwarding preserves typing, navigation, handled keys and compositio
   expect(close).not.toHaveBeenCalled();
   expect(forward('Escape').preventDefault).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+test('the page stays inert across nested dialogs and returns with its original attributes', () => {
+  const { doc, root, opener, first } = fixture();
+  doc.page.setAttribute('aria-hidden', 'false');
+  const release = own(root, opener);
+  expect(doc.page.inert).toBe(true);
+  expect(doc.page.getAttribute('aria-hidden')).toBe('true');
+  const releaseChild = own(new Control(doc), first);
+  releaseChild();
+  expect(doc.page.inert).toBe(true);
+  release();
+  expect(doc.page.inert).toBe(false);
+  expect(doc.page.getAttribute('aria-hidden')).toBe('false');
+  expect(doc.activeElement).toBe(opener);
+});
+
+test('plan to repayment returns to the balance when the plan button is gone', () => {
+  const { doc, root, opener, first } = fixture();
+  const closePlan = own(root, opener);
+  first.focus();
+  first.isConnected = false;
+  closePlan();
+  const closeRepayment = own(new Control(doc), first);
+  closeRepayment();
+  expect(doc.activeElement).toBe(opener);
+});
+
+test('a replacement mounted before its parent unmounts still returns to the page opener', () => {
+  const { doc, root, opener, first } = fixture();
+  const release = own(root, opener);
+  first.focus();
+  const next = new Control(doc);
+  const releaseNext = own(next, first);
+  first.isConnected = false;
+  release();
+  expect(doc.page.inert).toBe(true);
+  expect(doc.activeElement).toBe(next);
+  releaseNext();
+  expect(doc.activeElement).toBe(opener);
+  expect(doc.page.inert).toBe(false);
+  expect(doc.page.getAttribute('aria-hidden')).toBeNull();
+});
+
+test('unmounting the page with an open sheet restores the detached element too', () => {
+  const { doc, root, opener } = fixture();
+  const page = doc.page;
+  const release = own(root, opener);
+  doc.page = new Control(doc);
+  release();
+  expect(page.inert).toBe(false);
+  expect(page.getAttribute('aria-hidden')).toBeNull();
+  expect(doc.mutations.size).toBe(0);
+});
+
+test('settling removes the repayment button, so focus returns to the visible balance', () => {
+  const { doc, root, opener } = fixture();
+  const copy = new Control(doc), balance = new Control(doc);
+  for (const control of [copy, balance]) control.setAttribute('data-sheet-return', 'true');
+  copy.hidden = true;
+  doc.page.children = [copy, balance];
+  const release = own(root, opener);
+  opener.isConnected = false;
+  release();
+  expect(doc.activeElement).toBe(balance);
+});
+
+test('Back or dismissal skips an armed confirmation and returns to Cancel', () => {
+  const { doc, root, opener } = fixture();
+  const cancel = new Control(doc);
+  opener.setAttribute('data-sheet-no-return', 'true');
+  cancel.setAttribute('data-sheet-return', 'true');
+  doc.page.children = [opener, cancel];
+  const release = own(root, opener);
+  opener.focus.mockClear();
+  release();
+  expect(opener.focus).not.toHaveBeenCalled();
+  expect(doc.activeElement).toBe(cancel);
+  expect(doc.page.inert).toBe(false);
+});
+
+test('a nested sheet cannot re-focus a destructive parent action', () => {
+  const { doc, root, opener, first } = fixture();
+  own(root, opener);
+  first.setAttribute('data-sheet-no-return', 'true');
+  first.focus();
+  const release = own(new Control(doc), first);
+  first.focus.mockClear();
+  release();
+  expect(first.focus).not.toHaveBeenCalled();
+  expect(doc.activeElement).toBe(root);
 });
