@@ -142,7 +142,7 @@ function Contest({ h, r, hide }: { h: Household; r: LedgerRecord; hide: boolean 
             <T style={{ flex: 1, fontSize: 15 }}>
               {v.by === h.youId ? 'Your edit' : `${personName(h, v.by)}’s edit`}{amount ? `, ${amount}` : ''}, {clock(v.at)}
             </T>
-            <Press onPress={keeping ? undefined : () => { void keep(v.eventId, who); }} accessibilityRole="button" accessibilityLabel={`Keep ${who} version${amount ? `, ${amount}` : ''}`}
+            <Press sheetReturn="skip" onPress={keeping ? undefined : () => { void keep(v.eventId, who); }} accessibilityRole="button" accessibilityLabel={`Keep ${who} version${amount ? `, ${amount}` : ''}`}
               style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: keeping ? 0.5 : 1 }}>
               <T style={{ fontFamily: fonts.semibold, fontSize: 15, textDecorationLine: 'underline' }}>Keep</T>
             </Press>
@@ -433,8 +433,8 @@ function joinNodes(parts: ReactNode[], color: string): ReactNode {
 
 function Footer({ r, panel, actions, hideButtons }: { r: LedgerRecord; panel: boolean; actions: Actions; hideButtons: boolean }) {
   const { c } = useTheme();
-  const pill = (label: string, onPress: () => void, opts: { icon?: ReactNode; color?: string; kbd?: string } = {}) => (
-    <Press key={label} accessibilityLabel={label} onPress={onPress}
+  const pill = (label: string, onPress: () => void, opts: { icon?: ReactNode; color?: string; kbd?: string; sheetReturn?: 'skip' } = {}) => (
+    <Press key={label} accessibilityLabel={label} onPress={onPress} sheetReturn={opts.sheetReturn}
       style={{ flex: panel ? undefined : 1, height: panel ? 44 : 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: c.chip,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
       {opts.icon}
@@ -449,7 +449,7 @@ function Footer({ r, panel, actions, hideButtons }: { r: LedgerRecord; panel: bo
   let buttons: ReactNode[] = [];
   let note = 'Edits and voids never erase anything. Everyone sees the full story.';
   if (r.voided) {
-    buttons = [pill('Restore', actions.restore)];
+    buttons = [pill('Restore', actions.restore, { sheetReturn: 'skip' })];
     note = 'Restoring brings it back into every balance. The void stays in the story.';
   } else if (r.kind === 'expense') {
     if (!hideButtons) {

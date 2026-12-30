@@ -40,7 +40,7 @@ export function UndoLane({ onUndone }: { onUndone?: () => void }) {
       <View accessibilityLiveRegion="polite" style={{ width: layout === 'phone' ? '92%' : 420, minHeight: 56, paddingVertical: 6, borderRadius: 28, backgroundColor: c.lane, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 6, gap: 10,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 14, shadowOffset: { width: 0, height: 12 }, elevation: 10 }}>
         <T numberOfLines={2} maxFontSizeMultiplier={TEXT_CAP.label} style={{ flex: 1, color: c.laneInk, fontFamily: fonts.semibold, fontSize: 15 }}>{last.label}</T>
-        <Press accessibilityLabel={`Undo ${last.label}`} onPress={() => {
+        <Press sheetReturn="skip" accessibilityLabel={`Undo ${last.label}`} onPress={() => {
           quietOpens(500);
           const ok = undo(last.eventId);
           if (ok) onUndone?.();

@@ -71,9 +71,9 @@ export function Pill({ label, onPress, light, icon, style, textStyle, accessibil
   );
 }
 
-export function CTA({ label, onPress, variant = 'primary', disabled, icon, accessibilityLabel, right, style }: {
+export function CTA({ label, onPress, variant = 'primary', disabled, icon, accessibilityLabel, right, style, sheetReturn }: {
   label: string; onPress?: () => void; variant?: 'primary' | 'add' | 'second' | 'danger' | 'apple' | 'google';
-  disabled?: boolean; icon?: ReactNode; accessibilityLabel?: string; right?: ReactNode; style?: StyleProp<ViewStyle>;
+  disabled?: boolean; icon?: ReactNode; accessibilityLabel?: string; right?: ReactNode; style?: StyleProp<ViewStyle>; sheetReturn?: SheetReturn;
 }) {
   const { c } = useTheme();
   const addGradId = `addg${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -84,7 +84,7 @@ export function CTA({ label, onPress, variant = 'primary', disabled, icon, acces
     primary: c.bg, add: orb.ctaInk, second: c.ink, danger: c.dark ? c.bg : '#FFFFFF', apple: '#FFFFFF', google: '#1F1F1F',
   }[variant];
   return (
-    <Press onPress={disabled ? undefined : onPress} disabled={disabled} sheetReturn={variant === 'danger' ? 'skip' : undefined}
+    <Press onPress={disabled ? undefined : onPress} disabled={disabled} sheetReturn={variant === 'danger' ? 'skip' : sheetReturn}
       accessibilityState={{ disabled: !!disabled }} accessibilityLabel={accessibilityLabel ?? label}
       style={[s.cta, { backgroundColor: bg }, variant === 'google' && !disabled ? { borderWidth: 1, borderColor: '#747775' } : null,
         variant === 'add' && !disabled ? s.ctaAddShadow : null, style]}>

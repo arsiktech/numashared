@@ -125,7 +125,7 @@ export default function Opening() {
 
   const footer = yes ? (
     <View style={{ gap: 4, alignItems: 'stretch' }}>
-      <CTA label={saving ? 'Saving…' : cents > 0 ? `Start at ${formatMoney(cents, currency)}` : 'Type an amount'} disabled={cents <= 0 || saving} onPress={save} />
+      <CTA sheetReturn="skip" label={saving ? 'Saving…' : cents > 0 ? `Start at ${formatMoney(cents, currency)}` : 'Type an amount'} disabled={cents <= 0 || saving} onPress={save} />
       <TextButton label="Skip, start at zero" bold onPress={finish} style={{ alignSelf: 'center' }} />
     </View>
   ) : <CTA label="Start at zero" onPress={finish} />;
