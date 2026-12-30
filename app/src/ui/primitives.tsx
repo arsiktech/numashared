@@ -31,7 +31,13 @@ export function T({ style, ...p }: TextProps & { style?: StyleProp<TextStyle>; d
 
 // ---------- pressables ----------
 
-type SheetReturn = 'skip' | 'fallback';
+// An opener can regain its own focus. Only a fallback can stand in for another control.
+type SheetReturn = 'opener' | 'fallback' | 'skip';
+const returnMarkers = {
+  opener: { 'sheet-return': 'opener' },
+  fallback: { 'sheet-return': 'true' },
+  skip: { 'sheet-no-return': 'true' },
+};
 type PressProps = Omit<PressableProps, 'style'> & {
   style?: StyleProp<ViewStyle>; children?: ReactNode; noScale?: boolean; sheetReturn?: SheetReturn;
 };
@@ -43,8 +49,8 @@ export const Press = forwardRef<View, PressProps>(function Press({ style, noScal
       ref={ref}
       accessibilityRole={p.accessibilityRole ?? 'button'}
       {...(isWeb ? webPressProps(p) : {})}
-      {...(isWeb && sheetReturn ? { dataSet: { [sheetReturn === 'skip' ? 'sheet-no-return' : 'sheet-return']: 'true' } } : {})}
       {...p}
+      {...(isWeb && sheetReturn ? { dataSet: returnMarkers[sheetReturn] } : {})}
       onPress={onPress && ((event) => { if (canAct()) onPress(event); })}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         style,

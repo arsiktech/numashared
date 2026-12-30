@@ -231,7 +231,7 @@ function AccountGroup() {
         </View>
       ) : null}
       {session ? (
-        <SRow label="Sign out" icon={<View />} chevron={false} onPress={() => openSheet({ type: 'signout' })} />
+        <SRow sheetReturn="opener" label="Sign out" icon={<View />} chevron={false} onPress={() => openSheet({ type: 'signout' })} />
       ) : null}
       {session ? (
         <SRow label="Delete account" sub="Deletes your account and its shared households here" icon={<View />}

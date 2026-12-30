@@ -90,7 +90,7 @@ export function Bands({ h, balances, hide, compact, tail }: { h: Household; bala
       <View style={{ backgroundColor: t.band, height: large ? undefined : topH, paddingTop: compact ? 20 : insets.top, paddingBottom: large ? 22 : 0, paddingHorizontal: 22 }}>
         {!compact ? (
           <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <Press accessibilityLabel={`Household: ${h.name}. Switch`} onPress={() => openSheet({ type: 'households' })}
+            <Press sheetReturn="opener" accessibilityLabel={`Household: ${h.name}. Switch`} onPress={() => openSheet({ type: 'households' })}
               style={{ minHeight: 44, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <T style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 17, color: t.ink }}>{h.name}</T>
               <ChevDown size={16} color={t.ink} />
@@ -157,7 +157,7 @@ function TwoGroupBand({ h, g, balances, nameSize, square, large }: { h: Househol
         ))}
       </View>
       {!square ? (
-        <Pill style={{ marginTop: 18 }} label={bal < 0 ? `${mine.memberIds.length > 1 ? 'We' : 'I'} paid ${nameOf(h, g)}` : `${nameOf(h, g)} paid ${mine.memberIds.length > 1 ? 'us' : 'me'}`}
+        <Pill sheetReturn="opener" style={{ marginTop: 18 }} label={bal < 0 ? `${mine.memberIds.length > 1 ? 'We' : 'I'} paid ${nameOf(h, g)}` : `${nameOf(h, g)} paid ${mine.memberIds.length > 1 ? 'us' : 'me'}`}
           onPress={() => openSheet({ type: 'repay', fromGroupId: bal < 0 ? mine.id : g.id, toGroupId: bal < 0 ? g.id : mine.id, amount: Math.abs(bal) })} />
       ) : null}
     </View>
@@ -186,10 +186,10 @@ function CompactBand({ h, g, hide, first, last, balances, transfers, mine }: {
           </View>
         </View>
         {iOwe ? (
-          <Pill small label={`You paid ${money(h, iOwe.amount, hide)}`} accessibilityLabel={`Record paying ${nameOf(h, g)} ${money(h, iOwe.amount, hide)}`}
+          <Pill sheetReturn="opener" small label={`You paid ${money(h, iOwe.amount, hide)}`} accessibilityLabel={`Record paying ${nameOf(h, g)} ${money(h, iOwe.amount, hide)}`}
             onPress={() => openSheet({ type: 'repay', fromGroupId: mine.id, toGroupId: g.id, amount: iOwe.amount })} />
         ) : owesMe ? (
-          <Pill small label={`${nameOf(h, g)} paid you`} accessibilityLabel={`Record ${nameOf(h, g)} paying you ${money(h, owesMe.amount, hide)}`}
+          <Pill sheetReturn="opener" small label={`${nameOf(h, g)} paid you`} accessibilityLabel={`Record ${nameOf(h, g)} paying you ${money(h, owesMe.amount, hide)}`}
             onPress={() => openSheet({ type: 'repay', fromGroupId: g.id, toGroupId: mine.id, amount: owesMe.amount })} />
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 44 }}>

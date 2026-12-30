@@ -37,7 +37,7 @@ export function RecordDetail({ recordId, variant, onClose }: { recordId: ID; var
     );
   }
   const panel = variant === 'panel';
-  // Edit and Void replace the detail sheet on a phone; on a desk the pane stays and a sheet opens.
+  // Edit replaces the detail sheet on a phone. Void and Flag stack above it.
   const go = (spec: SheetSpec) => (panel ? openSheet(spec) : replaceSheet(spec));
   const restore = async () => {
     if (restoring) return;
@@ -89,8 +89,8 @@ export function RecordDetail({ recordId, variant, onClose }: { recordId: ID; var
           <T accessibilityRole="header" style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 22, paddingLeft: 4 }}>{kindName}</T>
           {androidIcons ? (
             <>
-              <Press accessibilityLabel="Edit" onPress={actions.edit} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}><Pencil size={20} color={c.ink} /></Press>
-              <Press accessibilityLabel="Void" onPress={actions.void} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}><VoidX size={20} color={c.ink} /></Press>
+              <Press sheetReturn="opener" accessibilityLabel="Edit" onPress={actions.edit} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}><Pencil size={20} color={c.ink} /></Press>
+              <Press sheetReturn="opener" accessibilityLabel="Void" onPress={actions.void} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}><VoidX size={20} color={c.ink} /></Press>
             </>
           ) : null}
         </View>
@@ -433,7 +433,7 @@ function joinNodes(parts: ReactNode[], color: string): ReactNode {
 
 function Footer({ r, panel, actions, hideButtons }: { r: LedgerRecord; panel: boolean; actions: Actions; hideButtons: boolean }) {
   const { c } = useTheme();
-  const pill = (label: string, onPress: () => void, opts: { icon?: ReactNode; color?: string; kbd?: string; sheetReturn?: 'skip' } = {}) => (
+  const pill = (label: string, onPress: () => void, opts: { icon?: ReactNode; color?: string; kbd?: string; sheetReturn: 'opener' | 'skip' }) => (
     <Press key={label} accessibilityLabel={label} onPress={onPress} sheetReturn={opts.sheetReturn}
       style={{ flex: panel ? undefined : 1, height: panel ? 44 : 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: c.chip,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
@@ -454,15 +454,15 @@ function Footer({ r, panel, actions, hideButtons }: { r: LedgerRecord; panel: bo
   } else if (r.kind === 'expense') {
     if (!hideButtons) {
       buttons = [
-        pill('Edit', actions.edit, { icon: panel ? undefined : <Pencil size={20} color={c.ink} />, kbd: panel ? 'E' : undefined }),
-        pill('Void', actions.void, { icon: panel ? undefined : <VoidX size={20} color={c.bad} />, color: c.bad }),
+        pill('Edit', actions.edit, { sheetReturn: 'opener', icon: panel ? undefined : <Pencil size={20} color={c.ink} />, kbd: panel ? 'E' : undefined }),
+        pill('Void', actions.void, { sheetReturn: 'opener', icon: panel ? undefined : <VoidX size={20} color={c.bad} />, color: c.bad }),
       ];
     }
   } else if (r.kind === 'settlement') {
-    if (!r.flagged) buttons = [pill('Something’s wrong? Flag it', actions.flag)];
+    if (!r.flagged) buttons = [pill('Something’s wrong? Flag it', actions.flag, { sheetReturn: 'opener' })];
     note = 'Repayments can’t be edited. A flagged one is fixed by a linked correction, and both stay in history.';
   } else {
-    buttons = [pill('Void', actions.void, { color: c.bad })];
+    buttons = [pill('Void', actions.void, { sheetReturn: 'opener', color: c.bad })];
   }
   return (
     <View style={{ marginTop: panel ? 8 : 0 }}>

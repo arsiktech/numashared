@@ -46,7 +46,7 @@ export function RecordRow({ h, r, hide, fresh, last, onPress }: {
     </View>
   );
   return (
-    <Press noScale onPress={onPress} accessibilityLabel={`${r.kind === 'settlement' ? settlementTitle(h, r) : title}, ${money(h, amount, hide)}, ${note ? `“${note}”, ` : ''}${sub}, ${effectText(h, r, hide)}${edited ? ', edited' : ''}${r.flagged ? ', flagged' : ''}`}
+    <Press sheetReturn="opener" noScale onPress={onPress} accessibilityLabel={`${r.kind === 'settlement' ? settlementTitle(h, r) : title}, ${money(h, amount, hide)}, ${note ? `“${note}”, ` : ''}${sub}, ${effectText(h, r, hide)}${edited ? ', edited' : ''}${r.flagged ? ', flagged' : ''}`}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8,
         borderBottomWidth: last ? 0 : 1, borderBottomColor: c.hair, backgroundColor: fresh ? c.flash : 'transparent',
         marginHorizontal: fresh ? -22 : 0, paddingHorizontal: fresh ? 22 : 0 }}>
@@ -79,7 +79,7 @@ export function OrbButton({ size = 92, plus = 32, spec = { type: 'add' } as Shee
 }) {
   const ref = useRef<View>(null);
   return (
-    <Press ref={ref} accessibilityLabel={label} style={style}
+    <Press sheetReturn="opener" ref={ref} accessibilityLabel={label} style={style}
       onPress={() => {
         ref.current?.measureInWindow((x, y, w, hh) => {
           const origin: Origin = { x: x + w / 2, y: y + hh / 2, r: Math.min(w, hh) / 2 };

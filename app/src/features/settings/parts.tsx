@@ -41,9 +41,9 @@ export function SGroup({ title, children, first }: { title?: string; children: R
 }
 
 /** One settings row. Pass `onPress` to make it a button; `right` replaces the chevron. */
-export function SRow({ label, sub, value, icon, onPress, right, danger, last, first, a11y, chevron = true }: {
+export function SRow({ label, sub, value, icon, onPress, right, danger, last, first, a11y, sheetReturn, chevron = true }: {
   label: string; sub?: string; value?: string; icon?: ReactNode; onPress?: () => void; right?: ReactNode; danger?: boolean;
-  last?: boolean; first?: boolean; a11y?: string; chevron?: boolean;
+  last?: boolean; first?: boolean; a11y?: string; sheetReturn?: 'opener'; chevron?: boolean;
 }) {
   const { c } = useTheme();
   const desk = useDesk();
@@ -72,7 +72,7 @@ export function SRow({ label, sub, value, icon, onPress, right, danger, last, fi
     </View>
   );
   if (!onPress) return <View accessible={!right} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</View>;
-  return <Press noScale onPress={onPress} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</Press>;
+  return <Press noScale sheetReturn={danger ? 'skip' : sheetReturn} onPress={onPress} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</Press>;
 }
 
 /** A note inside a group, under the rows. */

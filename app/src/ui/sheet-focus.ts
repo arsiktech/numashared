@@ -90,14 +90,23 @@ export function forwardSheetInputKey(e: {
   }, close);
 }
 
-function tabStops(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,[tabindex],[contenteditable="true"]'))
-    .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]')
-      && !el.closest('[hidden],[inert],[aria-hidden="true"]') && el.getClientRects().length > 0
-      && root.ownerDocument.defaultView?.getComputedStyle(el).visibility !== 'hidden');
+function isTabStop(el: HTMLElement) {
+  return el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]')
+    && !el.closest('[hidden],[inert],[aria-hidden="true"]') && el.getClientRects().length > 0
+    && el.ownerDocument.defaultView?.getComputedStyle(el).visibility !== 'hidden';
 }
 
-const safeReturn = (el: HTMLElement) => el.getAttribute('data-sheet-no-return') !== 'true';
+function tabStops(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,[tabindex],[contenteditable="true"]'))
+    .filter(isTabStop);
+}
+
+// A shortcut can open a sheet from any focused control, including a one-press save.
+function safeReturn(el: HTMLElement) {
+  const marker = el.getAttribute('data-sheet-return');
+  return (marker === 'opener' || marker === 'true') && el.getAttribute('data-sheet-no-return') !== 'true'
+    && el.isConnected && isTabStop(el);
+}
 
 /** Keep focus in the foreground sheet and return only to a safe opener. */
 export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): () => void {
@@ -109,7 +118,7 @@ export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): (
   let last = root;
   sheets.push(root);
   const focusInside = () => {
-    const target = last.isConnected && root.contains(last) && safeReturn(last) ? last : root;
+    const target = root.contains(last) && safeReturn(last) ? last : root;
     target.focus({ preventScroll: true });
     if (!root.contains(doc.activeElement)) root.focus({ preventScroll: true });
   };
@@ -156,14 +165,15 @@ export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): (
     const parent = sheets.at(-1);
     const scope = parent ?? page?.root;
     if (!parent) { opener = page?.opener ?? null; page = undefined; }
-    if (opener?.isConnected && opener !== doc.body && safeReturn(opener) && (!parent || parent.contains(opener))) {
+    if (!scope) return;
+    if (opener && scope.contains(opener) && safeReturn(opener)) {
       opener.focus({ preventScroll: true });
       if (doc.activeElement === opener) return;
     }
     // An armed confirmation gets its Cancel button. A vanished repayment gets the balance.
-    if (scope) {
-      const fallback = tabStops(scope).find((el) => el.getAttribute('data-sheet-return') === 'true' && safeReturn(el));
-      (fallback ?? scope).focus({ preventScroll: true });
-    }
+    const fallback = Array.from(scope.querySelectorAll<HTMLElement>('[data-sheet-return="true"]'))
+      .find((el) => el.getAttribute('data-sheet-return') === 'true' && safeReturn(el));
+    fallback?.focus({ preventScroll: true });
+    if (!fallback || doc.activeElement !== fallback) scope.focus({ preventScroll: true });
   };
 }

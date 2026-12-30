@@ -1,61 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { escapeSheet, forwardSheetInputKey, ownsSheetFocus, takeSheetFocus } from '../sheet-focus';
+import { Control, dom, escapeEvent, FocusDocument } from './focus-document';
 
-// An event-capable DOM substitute exercises the production focus controller in Node.
-class Control {
-  tabIndex = 0;
-  isConnected = true;
-  disabled = false;
-  hidden = false;
-  visibility = 'visible';
-  inert = false;
-  attributes = new Map<string, string>();
-  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
-  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
-  removeAttribute(name: string) { this.attributes.delete(name); }
-  children: Control[] = [];
-  constructor(readonly ownerDocument: FocusDocument) {}
-  contains(node: unknown): boolean { return node === this || this.children.some((child) => child.contains(node)); }
-  querySelectorAll(): Control[] { return this.children.flatMap((child): Control[] => [child, ...child.querySelectorAll()]); }
-  matches() { return this.disabled; }
-  closest() { return this.hidden; }
-  getClientRects() { return this.hidden ? [] : [{}]; }
-  focus = vi.fn((_options?: FocusOptions) => {
-    if (!this.isConnected || this.disabled || this.hidden || this.visibility === 'hidden') return;
-    this.ownerDocument.activeElement = this;
-    this.ownerDocument.emit('focusin', { target: this });
-  });
-}
-
-class FocusDocument {
-  page = new Control(this);
-  getElementById(id: string) { return id === 'numa-main' ? this.page : null; }
-  activeElement: Control | null = null;
-  listeners = new Map<string, Set<(event: unknown) => void>>();
-  mutations = new Set<() => void>();
-  defaultView = {
-    getComputedStyle: (control: Control) => ({ visibility: control.visibility }),
-    MutationObserver: class {
-      root?: Control;
-      constructor(readonly callback: () => void) {}
-      observe(root: Control) { this.root = root; root.ownerDocument.mutations.add(this.callback); }
-      disconnect() { this.root?.ownerDocument.mutations.delete(this.callback); }
-    },
-  };
-  addEventListener(type: string, callback: (event: unknown) => void) {
-    const callbacks = this.listeners.get(type) ?? new Set();
-    callbacks.add(callback); this.listeners.set(type, callbacks);
-  }
-  removeEventListener(type: string, callback: (event: unknown) => void) { this.listeners.get(type)?.delete(callback); }
-  emit(type: string, event: unknown) { for (const callback of this.listeners.get(type) ?? []) callback(event); }
-  tab(shiftKey = false) {
-    const event = { ...escapeEvent('Tab'), shiftKey, ctrlKey: false, altKey: false, metaKey: false };
-    this.emit('keydown', event);
-    return event;
-  }
-}
-
-const dom = (control: Control) => control as unknown as HTMLElement;
 const cleanups: (() => void)[] = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); });
 function own(root: Control, opener: Control | null) {
@@ -68,14 +14,10 @@ function own(root: Control, opener: Control | null) {
 function fixture() {
   const doc = new FocusDocument();
   const opener = new Control(doc), root = new Control(doc), first = new Control(doc), note = new Control(doc), last = new Control(doc);
+  doc.page.children = [opener];
+  opener.setAttribute('data-sheet-return', 'opener');
   root.tabIndex = -1; root.children = [first, note, last]; opener.focus();
   return { doc, opener, root, first, note, last };
-}
-function escapeEvent(key = 'Escape') {
-  return {
-    key, defaultPrevented: false, isComposing: false,
-    preventDefault() { this.defaultPrevented = true; }, stopPropagation: vi.fn(),
-  };
 }
 
 test('opening owns focus and ordinary Tab can leave Note in either direction', () => {
@@ -111,6 +53,7 @@ test('wrapped focus permits scrolling while closing restores the opener without 
 
 test('nested sheets keep foreground ownership and return to the exact opener', () => {
   const { doc, root, opener, note, last } = fixture();
+  note.setAttribute('data-sheet-return', 'opener');
   const releaseParent = own(root, opener); note.focus();
   const child = new Control(doc), childButton = new Control(doc);
   child.tabIndex = -1; child.children = [childButton];
@@ -159,6 +102,7 @@ test('covered sheet attributes are restored even when a background sheet is remo
 
 test('closing a nested sheet falls back to its parent when the opener cannot take focus', () => {
   const { doc, root, opener, note } = fixture(); own(root, opener); note.focus();
+  note.setAttribute('data-sheet-return', 'opener');
   const child = new Control(doc), releaseChild = own(child, note);
   note.disabled = true; releaseChild();
   expect(doc.activeElement).toBe(root);
@@ -298,4 +242,61 @@ test('a nested sheet cannot re-focus a destructive parent action', () => {
   release();
   expect(first.focus).not.toHaveBeenCalled();
   expect(doc.activeElement).toBe(root);
+});
+
+test('unmarked controls cannot receive automatic focus on the page or inside a sheet', () => {
+  const { doc, root, opener, first } = fixture();
+  opener.removeAttribute('data-sheet-return');
+  const close = own(root, opener);
+  first.focus();
+  const closeChild = own(new Control(doc), first);
+  first.focus.mockClear();
+  closeChild();
+  expect(first.focus).not.toHaveBeenCalled();
+  expect(doc.activeElement).toBe(root);
+  opener.focus.mockClear();
+  close();
+  expect(opener.focus).not.toHaveBeenCalled();
+  expect(doc.activeElement).toBe(doc.page);
+  expect(doc.page.inert).toBe(false);
+});
+
+test.each(['unmarked', 'unknown', 'disabled', 'hidden', 'outside', 'skip'])(
+  'opener is %s — return to the visible balance, never a different opener', (kind) => {
+    const { doc, root, opener } = fixture();
+    const add = new Control(doc), balance = new Control(doc);
+    add.setAttribute('data-sheet-return', 'opener');
+    balance.setAttribute('data-sheet-return', 'true');
+    doc.page.children = [opener, add, balance];
+    const close = own(root, opener);
+    if (kind === 'unmarked') opener.removeAttribute('data-sheet-return');
+    if (kind === 'unknown') opener.setAttribute('data-sheet-return', 'other');
+    if (kind === 'disabled') opener.disabled = true;
+    if (kind === 'hidden') opener.hidden = true;
+    if (kind === 'outside') doc.page.children.shift();
+    if (kind === 'skip') opener.setAttribute('data-sheet-no-return', 'true');
+    opener.focus.mockClear();
+    close();
+    expect(opener.focus).not.toHaveBeenCalled();
+    expect(doc.activeElement).toBe(balance);
+  },
+);
+
+test('Plan → Detail → Void restores the button, record line and balance in order', () => {
+  const { doc, root: plan, opener: balance, first: line } = fixture();
+  const detail = new Control(doc), voidButton = new Control(doc);
+  detail.children = [voidButton];
+  balance.setAttribute('data-sheet-return', 'true');
+  for (const control of [line, voidButton]) control.setAttribute('data-sheet-return', 'opener');
+  const closePlan = own(plan, balance);
+  line.focus();
+  const closeDetail = own(detail, line);
+  voidButton.focus();
+  const closeVoid = own(new Control(doc), voidButton);
+  for (const [close, target] of [[closeVoid, voidButton], [closeDetail, line], [closePlan, balance]] as const) {
+    close();
+    expect(doc.activeElement).toBe(target);
+    expect(target.inert).toBe(false);
+  }
+  expect(doc.page.inert).toBe(false);
 });
