@@ -10,6 +10,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { hydrate } from '@/store/store';
 import { startSyncRuntime } from '@/sync/runtime';
+import { loadInviteOffer } from '@/features/onboarding/inviteOffer';
 import { ThemeProvider, useTheme } from '@/ui/theme';
 import { installCyrillicFaces } from '@/ui/cyrillicFaces';
 import { fontFiles, isWeb } from '@/ui/tokens';
@@ -25,7 +26,7 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontFiles);
   const [ready, setReady] = useState(false);
   const [cyrillicReady, setCyrillicReady] = useState(!isWeb);
-  useEffect(() => { hydrate().finally(() => { setReady(true); startSyncRuntime(); }); }, []);
+  useEffect(() => { hydrate().then(loadInviteOffer).finally(() => { setReady(true); startSyncRuntime(); }); }, []);
   useEffect(() => {
     if (!fontsLoaded) return;
     let cancel = false;

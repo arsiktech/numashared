@@ -1,0 +1,74 @@
+// The one-time offer on Welcome to paste an invite link. Installing from the App Store loses the
+// link that was tapped; the web invite page leaves a copy on the clipboard. The clipboard is read
+// only when the person taps Paste.
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSyncExternalStore } from 'react';
+import { getState, useStore, type State } from '@/store/store';
+import { currentSession, loadSession, subscribeSession } from '@/sync/auth';
+import { canReadClipboard, readClipboard } from './clipboard';
+import { parseInviteLink } from './inviteLink';
+
+const KEY = 'numa-shared/invite-offer/v1';
+
+// Handled until the device says otherwise, so the offer never flashes up and away.
+let handled = true;
+const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+export const inviteOfferHandled = () => handled;
+
+/** No household on this device, shown, locked or parked for another account. */
+const isEmpty = (s: State) => s.households.length === 0 && !s.locked
+  && Object.values(s.parked ?? {}).every((list) => list.length === 0);
+
+/**
+ * Reads whether the offer was already used or dismissed. Call once at launch, after the store is
+ * hydrated. An app that is already in use is past its first launch, so the offer is retired there:
+ * signing out or leaving a household later must not bring it up.
+ */
+export async function loadInviteOffer(): Promise<void> {
+  if (!canReadClipboard) return;
+  try {
+    const [saved, session] = await Promise.all([AsyncStorage.getItem(KEY), loadSession()]);
+    if (saved) return;
+    if (session || !isEmpty(getState())) { retireInviteOffer(); return; }
+    handled = false;
+    for (const l of listeners) l();
+  } catch {
+    // Unreadable storage: leave the offer out. Join with an invite is still there.
+  }
+}
+
+/** The offer was used or dismissed: never show it again. */
+export function retireInviteOffer(): void {
+  handled = true;
+  for (const l of listeners) l();
+  // If this can't be saved, the worst case is one more offer on the next launch.
+  AsyncStorage.setItem(KEY, 'handled').catch(() => {});
+}
+
+export function inviteOfferVisible(s: State, signedIn: boolean, alreadyHandled: boolean): boolean {
+  return !alreadyHandled && !signedIn && isEmpty(s);
+}
+
+export function useInviteOffer(): boolean {
+  const done = useSyncExternalStore(subscribe, inviteOfferHandled, inviteOfferHandled);
+  const session = useSyncExternalStore(subscribeSession, currentSession, currentSession);
+  return useStore((s) => inviteOfferVisible(s, !!session, done));
+}
+
+export const PASTE_EMPTY = 'Nothing was pasted. Copy your invite link, then try again.';
+export const PASTE_NOT_INVITE = 'That isn’t a Numa Shared invite link. Copy the link from your invite, then try again.';
+
+/**
+ * Call from a tap. Opens Join with a valid invite link and retires the offer; otherwise returns
+ * the message to show and leaves the offer up for another try.
+ */
+export async function pasteInvite(open: (link: string) => void): Promise<string | null> {
+  const text = await readClipboard().catch(() => '');
+  if (!text.trim()) return PASTE_EMPTY; // also what iOS gives after "Don’t Allow Paste"
+  const link = parseInviteLink(text);
+  if (!link) return PASTE_NOT_INVITE;
+  retireInviteOffer();
+  open(link);
+  return null;
+}

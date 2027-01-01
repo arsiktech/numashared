@@ -12,6 +12,8 @@ import { useTheme } from '@/ui/theme';
 import { fonts, isWeb } from '@/ui/tokens';
 import { PUBLIC_SITE_URL } from '@/sync/config';
 import { Brand, MiniOrb } from '@/features/onboarding/chrome';
+import { useInviteOffer } from '@/features/onboarding/inviteOffer';
+import { InviteOfferCard } from '@/features/onboarding/inviteOfferCard';
 
 export default function Welcome() {
   const { layout } = useTheme();
@@ -89,6 +91,7 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
   const locked = useStore((s) => s.locked && s.households.length > 0);
   const lockedCount = useStore((s) => s.households.length);
   const existing = useStore((s) => (s.locked ? undefined : s.households[0]));
+  const offerInvite = useInviteOffer();
   return (
     <View>
       {!desk ? (
@@ -100,6 +103,7 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
       ) : locked ? (
         <T style={{ fontSize: 14, color: c.ink2, marginTop: -8, marginBottom: 18 }}>This device is locked. Your households are still here.</T>
       ) : null}
+      {offerInvite ? <InviteOfferCard /> : null}
       <View style={{ gap: 12 }}>
         {locked ? (
           <CTA label="Unlock" icon={<Lock size={20} color={c.bg} />} onPress={() => { unlock(); router.replace('/home'); }} />
@@ -109,7 +113,7 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
               <CTA label={`Open ${existing.name}`} onPress={() => router.replace('/home')}
                 accessibilityLabel={`Open ${existing.name}, the household you already have here`} />
             ) : null}
-            <CTA label={existing ? 'Start another household' : 'Start a household'} variant={existing ? 'second' : 'primary'}
+            <CTA label={existing ? 'Start another household' : 'Start a household'} variant={existing || offerInvite ? 'second' : 'primary'}
               onPress={() => router.push('/setup/account')}
               accessibilityLabel="Start a household. You set it up and invite the others" />
             <CTA label="Join with an invite" variant="second" onPress={() => router.push('/join')}
