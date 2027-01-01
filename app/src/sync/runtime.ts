@@ -5,7 +5,7 @@ import { ConvexClient } from 'convex/browser';
 import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 import type { Household, ID } from '../core/types';
-import { ALL_ON, type AgentPermission, type AgentPermissions } from '../features/agents/permissions';
+import { ALL_ON, READ_ONLY, type AgentPermission, type AgentPermissions } from '../features/agents/permissions';
 import { claimParked, flushPersistence, forgetAccount, getState, putHousehold, removeHousehold, showAccount, switchHousehold } from '../store/store';
 import { previewDeletion, runDeletion, type DeletionDeps, type DeletionPreview } from './accountDeletion';
 import { accessToken, currentSession, forgetSession, loadSession, post, readDeletion, writeDeletion, signInWithApple, signInWithGoogle, signOutSession, subscribeSession } from './auth';
@@ -374,6 +374,7 @@ export type AgentConnection = {
   id: string; name: string; kind: 'oauth' | 'link'; hint: string | null; potId: string | null;
   /** Older servers don't send it; the agent can then only read. */
   permissions?: AgentPermissions;
+  readOnly?: true;
   createdAt: number; lastUsedAt: number | null;
 };
 export type AgentActivity = { id: string; agent: string; tool: string; ok: boolean; at: number };
@@ -401,11 +402,14 @@ export const agents = {
   list: () => within(backend.query<AgentConnection[]>('agentAccess:listMine', {})),
   activity: () => within(backend.query<AgentActivity[]>('agentAccess:recentActivity', {})),
   /** Connects an agent with a secret link. The secret is made here and handed over once; only its SHA-256 reaches the server. */
-  connect: async (name: string, potId: string | null): Promise<{ link: string }> => {
+  connect: async (name: string, potId: string | null, readOnly = false): Promise<{ link: string }> => {
     const Crypto = await import('expo-crypto');
     const secret = `nsag_${base64url(Crypto.getRandomBytes(32))}`;
     const keyHash = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, secret, { encoding: Crypto.CryptoEncoding.HEX })).toLowerCase();
-    await within(backend.mutation('agentAccess:connect', { name, keyHash, keyHint: secret.slice(0, 9), permissions: ALL_ON, ...(potId ? { potId } : {}) }));
+    await within(backend.mutation('agentAccess:connect', {
+      name, keyHash, keyHint: secret.slice(0, 9), ...(potId ? { potId } : {}),
+      ...(readOnly ? { readOnly: true, permissions: READ_ONLY } : { permissions: ALL_ON }),
+    }));
     return { link: `${AGENT_MCP_URL}/${secret}` };
   },
   disconnect: (id: string) => within(backend.mutation('agentAccess:disconnect', { id })),
@@ -417,9 +421,9 @@ export const agents = {
     describe: async (request: string) => within((await anonymousClient()).query(ref('agentOAuth:describeRequest'), { request } as never) as Promise<AgentRequest>),
     households: () => within(backend.query<Array<{ id: string; name: string | null }>>('agentOAuth:myHouseholds', {})),
     /** Approves for all of the person's households. The server still takes one household for older clients. */
-    approve: (request: string) => {
+    approve: (request: string, readOnly = false) => {
       if (!client) return Promise.reject({ data: { code: 'AUTH_REQUIRED', retryable: false } });
-      return within(client.action(ref('agentOAuth:approve'), { request } as never) as Promise<{ redirectTo: string }>);
+      return within(client.action(ref('agentOAuth:approve'), (readOnly ? { request, readOnly: true } : { request }) as never) as Promise<{ redirectTo: string }>);
     },
     deny: async (request: string) => within((await anonymousClient()).mutation(ref('agentOAuth:deny'), { request } as never) as Promise<{ redirectTo: string | null }>),
   },

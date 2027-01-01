@@ -26,16 +26,17 @@ export function setupCommands(url: string): Array<{ harness: string; line: strin
 }
 
 /** Plain text addressed to the agent. `url` is the secret link (https://<site>/mcp/nsag_...). */
-export function setupPrompt(url: string): string {
+export function setupPrompt(url: string, readOnly = false): string {
   return [
-    'Connect yourself to Numa Shared for me. You will act as me: you can read my households and, unless I switch it off, add, edit and manage them.',
+    readOnly ? 'Connect yourself to Numa Shared for me. This link is read-only. You cannot change anything.'
+      : 'Connect yourself to Numa Shared for me. You will act as me: you can read my households and, unless I switch it off, add, edit and manage them.',
     '',
     'Numa Shared is a shared-expenses app. It records who paid and who owes whom in my households. It never moves money: a repayment only notes money that moved elsewhere.',
     '',
     `Endpoint: ${url}`,
     'It is an MCP server over Streamable HTTP. The secret in the link is the only sign-in it needs.',
     '',
-    'The link is a secret: anyone who has it can act as me in my households. Do not repeat it in your replies. Store it only in your MCP config.',
+    `The link is a secret: anyone who has it can ${readOnly ? 'read my households' : 'act as me in my households'}. Do not repeat it in your replies. Store it only in your MCP config.`,
     '',
     'Add it with the line for your harness:',
     ...setupCommands(url).map(({ harness, line }) => `- ${harness}: ${line}`),
@@ -44,13 +45,15 @@ export function setupPrompt(url: string): string {
     '',
     'Tools (each household argument is an id from list_households):',
     '- Read, always allowed: list_households, list_members, get_balances (positive means owed money), list_records (newest first; page with before_sequence).',
-    '- Add expenses and repayments: add_expense, add_repayment.',
-    '- Edit and void records: edit_record (pass the revision from list_records), void_record (with a reason).',
-    '- Manage the household: rename_household, add_person, update_groups, create_invite.',
     'Amounts are whole minor units in the household currency: 12.50 EUR is amount_minor_units 1250 with currency EUR.',
-    'Every change takes a request_id you choose. Reuse it only to retry the same call.',
-    'Your changes show in the history as mine, via you. I can switch any group of tools off in Numa Shared, Settings, AI agents; a refused call names the switch.',
-    'Change or void only what I ask for.',
+    ...(readOnly ? [] : [
+      '- Add expenses and repayments: add_expense, add_repayment.',
+      '- Edit and void records: edit_record (pass the revision from list_records), void_record (with a reason).',
+      '- Manage the household: rename_household, add_person, update_groups, create_invite.',
+      'Every change takes a request_id you choose. Reuse it only to retry the same call.',
+      'Your changes show in the history as mine, via you. I can switch any group of tools off in Numa Shared, Settings, AI agents; a refused call names the switch.',
+      'Change or void only what I ask for.',
+    ]),
     '',
     'After connecting, call list_households to confirm, and tell me which households you can see.',
   ].join('\n');
@@ -68,11 +71,14 @@ export function defaultAgentName(now: number): string {
  * could not be made, and then nothing was copied.
  */
 export async function copySetupPrompt(deps: {
-  connect: (name: string, potId: null) => Promise<{ link: string }>;
+  readOnly?: boolean;
+  connect: (name: string, potId: null, readOnly?: boolean) => Promise<{ link: string }>;
   copy: (text: Promise<string>) => Promise<boolean>;
   now: number;
 }): Promise<{ prompt: string; copied: boolean }> {
-  const made = deps.connect(defaultAgentName(deps.now), null).then(({ link }) => setupPrompt(link));
+  const name = defaultAgentName(deps.now);
+  const connection = deps.readOnly ? deps.connect(name, null, true) : deps.connect(name, null);
+  const made = connection.then(({ link }) => setupPrompt(link, deps.readOnly));
   const copied = deps.copy(made).catch(() => false);
   const prompt = await made;
   return { prompt, copied: await copied };

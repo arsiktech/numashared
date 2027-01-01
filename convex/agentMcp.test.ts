@@ -180,6 +180,30 @@ async function tool(t: Tester, secret: string, name: string, args: Record<string
 }
 
 describe("Agent access (read-only MCP)", () => {
+  test("an explicit read-only link cannot be upgraded, even with conflicting switches", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const alice = identity(t, "alice");
+    const secret = "nsag_synthetic_read_only_test_link";
+    const { id } = await alice.mutation(api.agentAccess.connect, {
+      name: "Reader", keyHash: await sha256Hex(secret), keyHint: secret.slice(0, 9), readOnly: true,
+      permissions: { addRecords: true, editRecords: true, manageHousehold: true },
+    });
+    for (const permission of ["addRecords", "editRecords", "manageHousehold"] as const) {
+      await expect(alice.mutation(api.agentAccess.setPermission, { id, permission, allowed: true })).rejects.toThrow(/AGENT_READ_ONLY/);
+    }
+    const [row] = await alice.query(api.agentAccess.listMine, {});
+    expect(row).toMatchObject({ readOnly: true, permissions: { addRecords: false, editRecords: false, manageHousehold: false } });
+    const init = await rpc(t, secret, { jsonrpc: "2.0", id: 1, method: "initialize" });
+    expect(init.body.result.instructions).toMatch(/read.only/i);
+    const list = await rpc(t, secret, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect(list.body.result.tools).toHaveLength(4);
+    expect((await tool(t, secret, "list_households")).isError).not.toBe(true);
+    for (const name of ["add_expense", "add_repayment", "edit_record", "void_record", "rename_household", "add_person", "update_groups", "create_invite"]) {
+      expect((await rpc(t, secret, call(name, { household: POT }), "bearer")).body.error.message).toMatch(/Unknown tool/);
+    }
+  });
+
   test("formats minor units", () => {
     expect(formatMinorUnits(1234n, 2)).toBe("12.34");
     expect(formatMinorUnits(-5n, 2)).toBe("-0.05");
