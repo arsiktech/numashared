@@ -50,6 +50,7 @@ const initial: State = {
 
 let state: State = initial;
 let hydrated = false;
+let savedStateUnread = false;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -90,14 +91,21 @@ function schedulePersist() {
   }, 150);
 }
 
+/** The device may hold households this launch couldn't read, so an empty state isn't proof of a new install. */
+export const couldNotReadSavedState = () => savedStateUnread;
+
 export async function hydrate(): Promise<void> {
+  savedStateUnread = true;
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<State>;
       if (saved.version === 1 && Array.isArray(saved.households)) {
         state = { ...initial, ...saved, recent: [] } as State;
+        savedStateUnread = false;
       }
+    } else {
+      savedStateUnread = false;
     }
   } catch {
     // A broken saved state must never block the app; start empty.

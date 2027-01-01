@@ -2,13 +2,17 @@
 // link that was tapped; the web invite page leaves a copy on the clipboard. The clipboard is read
 // only when the person taps Paste.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import { useSyncExternalStore } from 'react';
-import { getState, useStore, type State } from '@/store/store';
+import { couldNotReadSavedState, getState, useStore, type State } from '@/store/store';
 import { currentSession, loadSession, subscribeSession } from '@/sync/auth';
 import { canReadClipboard, readClipboard } from './clipboard';
 import { parseInviteLink } from './inviteLink';
 
 const KEY = 'numa-shared/invite-offer/v1';
+// Used only when app storage refuses the write. Not the first choice: the Keychain outlives the
+// app, and a reinstall through a new invite should get the offer again.
+const FALLBACK_KEY = 'numa-shared.invite-offer.v1';
 
 // Handled until the device says otherwise, so the offer never flashes up and away.
 let handled = true;
@@ -26,10 +30,12 @@ const isEmpty = (s: State) => s.households.length === 0 && !s.locked
  * signing out or leaving a household later must not bring it up.
  */
 export async function loadInviteOffer(): Promise<void> {
-  if (!canReadClipboard) return;
+  if (!canReadClipboard || couldNotReadSavedState()) return;
   try {
-    const [saved, session] = await Promise.all([AsyncStorage.getItem(KEY), loadSession()]);
-    if (saved) return;
+    const [saved, fallback, session] = await Promise.all([
+      AsyncStorage.getItem(KEY), SecureStore.getItemAsync(FALLBACK_KEY), loadSession(),
+    ]);
+    if (saved || fallback) return;
     if (session || !isEmpty(getState())) { retireInviteOffer(); return; }
     handled = false;
     for (const l of listeners) l();
@@ -42,8 +48,9 @@ export async function loadInviteOffer(): Promise<void> {
 export function retireInviteOffer(): void {
   handled = true;
   for (const l of listeners) l();
-  // If this can't be saved, the worst case is one more offer on the next launch.
-  AsyncStorage.setItem(KEY, 'handled').catch(() => {});
+  AsyncStorage.setItem(KEY, 'handled')
+    .catch(() => SecureStore.setItemAsync(FALLBACK_KEY, 'handled'))
+    .catch(() => {});
 }
 
 export function inviteOfferVisible(s: State, signedIn: boolean, alreadyHandled: boolean): boolean {
@@ -57,7 +64,7 @@ export function useInviteOffer(): boolean {
 }
 
 export const PASTE_EMPTY = 'Nothing was pasted. Copy your invite link, then try again.';
-export const PASTE_NOT_INVITE = 'That isn’t a Numa Shared invite link. Copy the link from your invite, then try again.';
+export const PASTE_NOT_INVITE = 'That isn’t a complete Numa Shared invite link. Copy the link from your invite, then try again.';
 
 /**
  * Call from a tap. Opens Join with a valid invite link and retires the offer; otherwise returns
@@ -65,6 +72,7 @@ export const PASTE_NOT_INVITE = 'That isn’t a Numa Shared invite link. Copy th
  */
 export async function pasteInvite(open: (link: string) => void): Promise<string | null> {
   const text = await readClipboard().catch(() => '');
+  if (handled) return null; // dismissed while iOS was still asking
   if (!text.trim()) return PASTE_EMPTY; // also what iOS gives after "Don’t Allow Paste"
   const link = parseInviteLink(text);
   if (!link) return PASTE_NOT_INVITE;
