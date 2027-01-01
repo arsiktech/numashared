@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { couldNotReadSavedState, getState, useStore, type State } from '@/store/store';
 import { currentSession, loadSession, subscribeSession } from '@/sync/auth';
 import { canReadClipboard, readClipboard } from './clipboard';
-import { parseInviteLink } from './inviteLink';
+import { parseInviteLink, type InviteLink } from './inviteLink';
 
 const KEY = 'numa-shared/invite-offer/v1';
 // Used only when app storage refuses the write. Not the first choice: the Keychain outlives the
@@ -32,10 +32,10 @@ const isEmpty = (s: State) => s.households.length === 0 && !s.locked
 export async function loadInviteOffer(): Promise<void> {
   if (!canReadClipboard || couldNotReadSavedState()) return;
   try {
-    const [saved, fallback, session] = await Promise.all([
-      AsyncStorage.getItem(KEY), SecureStore.getItemAsync(FALLBACK_KEY), loadSession(),
-    ]);
-    if (saved || fallback) return;
+    // Launch waits for this, so once the offer is handled it must not touch the Keychain.
+    if (await AsyncStorage.getItem(KEY)) return;
+    const [fallback, session] = await Promise.all([SecureStore.getItemAsync(FALLBACK_KEY), loadSession()]);
+    if (fallback) return;
     if (session || !isEmpty(getState())) { retireInviteOffer(); return; }
     handled = false;
     for (const l of listeners) l();
@@ -70,7 +70,7 @@ export const PASTE_NOT_INVITE = 'That isn’t a complete Numa Shared invite link
  * Call from a tap. Opens Join with a valid invite link and retires the offer; otherwise returns
  * the message to show and leaves the offer up for another try.
  */
-export async function pasteInvite(open: (link: string) => void): Promise<string | null> {
+export async function pasteInvite(open: (link: InviteLink) => void): Promise<string | null> {
   const text = await readClipboard().catch(() => '');
   if (handled) return null; // dismissed while iOS was still asking
   if (!text.trim()) return PASTE_EMPTY; // also what iOS gives after "Don’t Allow Paste"

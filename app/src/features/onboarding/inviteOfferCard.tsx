@@ -17,8 +17,8 @@ export function InviteOfferCard() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    // The same parameters app/join/[credential].tsx passes on: Join checks the link by itself.
-    const message = await pasteInvite((link) => router.push({ pathname: '/join', params: { link } }));
+    // The route a tapped invite link opens (app/join/[credential].tsx); Join checks it by itself.
+    const message = await pasteInvite((link) => router.push(link));
     setBusy(false);
     if (message) { haptic.warn(); setError(message); }
   };

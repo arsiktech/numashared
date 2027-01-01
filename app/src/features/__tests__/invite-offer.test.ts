@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', failWrite: '', clipboard: '' as string | Error, reads: 0,
+  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', failWrite: '', keychainReads: 0, clipboard: '' as string | Error, reads: 0,
   session: null as { accountId: string } | null, native: true,
 }));
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -17,7 +17,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 vi.mock('expo-secure-store', () => ({
-  getItemAsync: async (k: string) => h.keychain.get(k) ?? null,
+  getItemAsync: async (k: string) => { h.keychainReads++; return h.keychain.get(k) ?? null; },
   setItemAsync: async (k: string, v: string) => { h.keychain.set(k, v); },
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
@@ -30,7 +30,7 @@ vi.mock('expo-clipboard', () => ({
   },
 }));
 vi.mock('@/sync/auth', () => ({
-  currentSession: () => h.session, loadSession: async () => h.session, subscribeSession: () => () => {},
+  currentSession: () => h.session, loadSession: async () => { h.keychainReads++; return h.session; }, subscribeSession: () => () => {},
 }));
 
 import { parseInviteLink } from '../onboarding/inviteLink';
@@ -90,7 +90,7 @@ const saved = () => h.disk.has(KEY);
 const visible = () => offer.inviteOfferVisible(store.getState(), !!h.session, offer.inviteOfferHandled());
 
 beforeEach(() => {
-  h.disk.clear(); h.keychain.clear(); h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
+  h.disk.clear(); h.keychain.clear(); h.keychainReads = 0; h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
 });
 
 describe('when the offer shows', () => {
@@ -106,8 +106,10 @@ describe('when the offer shows', () => {
     await launch();
     offer.retireInviteOffer();
     expect(visible()).toBe(false);
+    h.keychainReads = 0;
     await launch();
     expect(visible()).toBe(false);
+    expect(h.keychainReads).toBe(0); // launch waits for this, so it stays off the Keychain
   });
 
   test('not while there is a household, and never once the app was launched with one', async () => {

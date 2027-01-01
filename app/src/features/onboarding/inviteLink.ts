@@ -7,12 +7,14 @@ const INVITE_LINK = /^(?:https:\/\/(?:shared\.numaworth\.com|adept-camel-457\.co
 const CODE = /^[A-Za-z0-9]{6}$/;
 const TOKEN = /^[A-Za-z0-9_-]{32,512}$/;
 
+export type InviteLink = `/join/${string}`;
+
 /**
- * The link the Join screen takes ("/join/<token>?code=<CODE>" or "/join/<CODE>"), or null when
+ * The app route for the invite ("/join/<token>?code=<CODE>" or "/join/<CODE>"), or null when
  * the text isn't one of our invite links. The server never accepts a token without its code, so
  * that is an incomplete link. Other query parameters are dropped.
  */
-export function parseInviteLink(text: string): string | null {
+export function parseInviteLink(text: string): InviteLink | null {
   const match = INVITE_LINK.exec(text.trim());
   if (!match) return null;
   const [, credential, query = ''] = match;
