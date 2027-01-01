@@ -399,7 +399,7 @@ describe("free-host web entry", () => {
       expect(body).toContain("Already installed? Tap the link again.");
       expect(body).toContain("After installing, open the link again or type this code in Join.");
 
-      const script = /<script>([\s\S]*?)<\/script>/.exec(body)![1];
+      const script = body.split("<script>")[1].split("</script>")[0];
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script)));
       expect(csp).toContain(`script-src 'sha256-${btoa(String.fromCharCode(...digest))}'`);
       expect(csp).not.toContain("script-src 'unsafe-inline'");
@@ -429,6 +429,32 @@ describe("free-host web entry", () => {
       expect(listed).toContain("app-argument=https://shared.example.com/join/TEST42");
       expect(listed).toContain('data-copy="https://shared.example.com/join/TEST42"');
       expect(await from("https://evil.example")).not.toContain("evil.example");
+    });
+
+    test("details opened on the backend itself never hand out the backend's address", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      const details = async () => {
+        const t = convexTest(schema, modules);
+        await seedInvite(t, { code: "LINK01", token, potName: "Casa Mar" });
+        const response = await t.fetch(`/join/${token}?code=LINK01`, {
+          method: "POST",
+          headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": "http://127.0.0.1:3211" },
+        });
+        return await response.text();
+      };
+
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "https://shared.example.com");
+      const invite = `https://shared.example.com/join/${token}?code=LINK01`;
+      const branded = await details();
+      expect(branded).toContain(`app-argument=${invite}"`);
+      expect(branded).toContain(`data-copy="${invite}"`);
+
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "");
+      const unbranded = await details();
+      expect(unbranded).toContain('content="app-id=6790012321"');
+      expect(unbranded).toContain("Get the app");
+      expect(unbranded).toContain("<strong>LINK01</strong>");
+      expect(unbranded).not.toMatch(/app-argument|data-copy|127\.0\.0\.1/);
     });
 
     test("a code-only link keeps its code all the way into the web app", async () => {

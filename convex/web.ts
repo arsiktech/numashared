@@ -18,7 +18,7 @@ import {
   readInviteTicketSecret,
 } from "./lib/inviteTicket";
 import { sha256Hex } from "./lib/hash";
-import { PUBLIC_ORIGIN_HEADER, publicOrigins } from "./lib/oauth";
+import { PUBLIC_ORIGIN_HEADER, publicOrigins, siteOrigin } from "./lib/oauth";
 import {
   aasaDocument,
   genericInviteHTML,
@@ -153,14 +153,17 @@ function inviteVisit(
   const code = credential?.displayCode
     ?? normalizeInviteCode(url.searchParams.get("code") ?? "")
     ?? undefined;
-  // The address the visitor sees: the Worker names it. Opened on the backend itself, the link still
-  // points at the branded address, which the web app shares.
+  // The address the visitor sees: the Worker names it. Opened on the backend itself (the details
+  // form can redirect here), the link still points at the branded address. The backend's own address
+  // is never handed out: with no branded one configured there is no link, only the code.
+  const branded = publicOrigins(process.env).filter((listed) => listed !== siteOrigin(process.env));
   const named = request.headers.get(PUBLIC_ORIGIN_HEADER);
-  const origin = named && publicOrigins(process.env).includes(named)
+  const origin = named && branded.includes(named)
     ? named
-    : webAppURL ? new URL(webAppURL).origin : url.origin;
+    : webAppURL ? new URL(webAppURL).origin : branded[0];
   let inviteURL: string | undefined;
-  if (credential?.kind === "code") inviteURL = `${origin}/join/${credential.value}`;
+  if (!origin) inviteURL = undefined;
+  else if (credential?.kind === "code") inviteURL = `${origin}/join/${credential.value}`;
   else if (credential && code) inviteURL = `${origin}/join/${credential.value}?code=${code}`;
   return { device: inviteDevice(request.headers.get("user-agent")), code, inviteURL };
 }
