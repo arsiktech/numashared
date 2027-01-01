@@ -33,17 +33,17 @@ hostname must not be attached to another Pages project or Worker.
 ## One-time settings elsewhere
 
 - Backend (Convex) environment:
-  - `NUMA_SHARED_WEB_ORIGINS=https://shared.numaworth.com`
+  - `NUMA_SHARED_WEB_ORIGINS=https://shared.numaworth.com` (also lets invite pages put this address in
+    the link they hand to the iPhone app)
   - `NUMA_SHARED_WEB_APP_URL=https://shared.numaworth.com/app`
   - `NUMA_SHARED_APP_STORE_URL=https://apps.apple.com/app/numa-shared/id6790012321`: the home page's
     App Store badge and the invite pages' iPhone link. Without it, invites fall back to
     `NUMA_SHARED_TESTFLIGHT_URL=https://testflight.apple.com/join/…`
 - Invite details under the branded address (optional; without it they open on the backend's address):
   one random value of at least 32 characters, used for nothing else, stored as the secret
-  `NUMA_SHARED_INVITE_PROXY_SECRET` in both places. Deploy the backend code first, set the value there
-  (Convex environment), then on the Worker (`npx wrangler secret put NUMA_SHARED_INVITE_PROXY_SECRET`).
-  An older backend would ignore the header and count every visitor as one. If the two values differ,
-  the backend refuses the lookup and the Worker falls back to the `307`. Whoever holds the value can
+  `NUMA_SHARED_INVITE_PROXY_SECRET` in both places. Set it on the backend (Convex environment) and on the
+  Worker (`npx wrangler secret put NUMA_SHARED_INVITE_PROXY_SECRET`). If the values differ, or the
+  backend is a version without the `/proxied-join/` route, the Worker falls back to the `307`. Whoever holds the value can
   name any IP, which bypasses the 20-a-minute limit per visitor but not the 10-a-minute limit per code.
 - Apple (Sign in with Apple on the web): a Services ID grouped with the app's App ID
   (`tech.arsik.numashared`), with domain `shared.numaworth.com` and return URL

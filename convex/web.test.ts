@@ -419,6 +419,18 @@ describe("free-host web entry", () => {
       expect(csp).not.toContain("script-src");
     });
 
+    test("the invite link names the public address even without a web app, and never an unlisted one", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "https://shared.example.com");
+      const from = async (origin: string) => await (await convexTest(schema, modules).fetch("/join/TEST42", {
+        headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": origin },
+      })).text();
+      const listed = await from("https://shared.example.com");
+      expect(listed).toContain("app-argument=https://shared.example.com/join/TEST42");
+      expect(listed).toContain('data-copy="https://shared.example.com/join/TEST42"');
+      expect(await from("https://evil.example")).not.toContain("evil.example");
+    });
+
     test("a code-only link keeps its code all the way into the web app", async () => {
       const { body } = await landing("iphone", "/join/test-42");
       expect(body).toContain('href="https://shared.example.com/app/join?code=TEST42"');
@@ -429,30 +441,42 @@ describe("free-host web entry", () => {
   test("the web host's invite lookups are limited by the visitor's IP, and only with its secret", async () => {
     const secret = "made-up-proxy-secret-0123456789abcdef";
     const t = convexTest(schema, modules);
+    await seedInvite(t, { code: "PROXY1", potName: "Casa Mar" });
     let n = 0;
-    const lookUp = async (ip: string, headers: Record<string, string> = { "x-numa-invite-proxy-secret": secret }) => {
+    const lookUp = async (ip: string, presented: string | null = secret, prefix = "/proxied-join/") => {
       n += 1;
-      return (await t.fetch(`/join/P${String(n).padStart(5, "0")}`, {
+      return (await t.fetch(`${prefix}P${String(n).padStart(5, "0")}`, {
         method: "POST",
-        headers: { Accept: "application/json", "x-numa-client-ip": ip, ...headers },
+        headers: {
+          Accept: "application/json",
+          "x-numa-client-ip": ip,
+          ...(presented === null ? {} : { "x-numa-invite-proxy-secret": presented }),
+        },
       })).status;
     };
 
     // No secret on this deployment: nobody can speak for a visitor.
     expect(await lookUp("203.0.113.1")).toBe(403);
-    expect(await lookUp("203.0.113.1", { "x-numa-invite-proxy-secret": "" })).toBe(403);
+    expect(await lookUp("203.0.113.1", "")).toBe(403);
 
     vi.stubEnv("NUMA_SHARED_INVITE_PROXY_SECRET", secret);
-    expect(await lookUp("203.0.113.1", { "x-numa-invite-proxy-secret": `${secret}x` })).toBe(403);
+    expect(await lookUp("203.0.113.1", `${secret}x`)).toBe(403);
+    expect(await lookUp("203.0.113.1", null)).toBe(403);
     expect(await lookUp("not an ip")).toBe(403);
 
     for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp("203.0.113.1")).toBe(200);
     expect(await lookUp("203.0.113.1")).toBe(429);
     expect(await lookUp("2001:db8::1")).toBe(200);
 
-    // Without the secret header a forwarded IP is ignored: changing it doesn't buy more tries.
-    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp(`198.51.100.${attempt}`, {})).toBe(200);
-    expect(await lookUp("198.51.100.99", {})).toBe(429);
+    const details = await t.fetch("/proxied-join/PROXY1", {
+      method: "POST",
+      headers: { "x-numa-client-ip": "203.0.113.2", "x-numa-invite-proxy-secret": secret },
+    });
+    expect(await details.text()).toContain("Join Casa Mar");
+
+    // The public route ignores a forwarded IP, even with the secret: changing it buys no more tries.
+    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp(`198.51.100.${attempt}`, secret, "/join/")).toBe(200);
+    expect(await lookUp("198.51.100.99", secret, "/join/")).toBe(429);
   });
 
   test("the web app's origin, and only it, may call the endpoints it uses", async () => {

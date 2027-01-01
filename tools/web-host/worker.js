@@ -16,7 +16,8 @@
 // - An invite page's "View invite details" form (POST /join/<token>): looked up here, so the address
 //   stays branded, when the NUMA_SHARED_INVITE_PROXY_SECRET secret is set. It proves to the backend
 //   that the visitor's IP in x-numa-client-ip came from this Worker, so its per-IP limit still counts
-//   each person. Without the secret, or if the backend refuses it, the form gets the 307 below.
+//   each person. It uses the backend's own route for this, /proxied-join/<token>. Without the secret,
+//   or if the backend refuses it or has no such route, the form gets the 307 below.
 // - Anything else (sign-in, other POSTs): sent straight to the backend with a 307, so its rate limits
 //   see each person's own IP rather than this Worker's.
 const BACKEND = 'https://adept-camel-457.convex.site';
@@ -58,22 +59,34 @@ function appContentSecurityPolicy(env) {
 // Invite pages lead with the iPhone app or the web app depending on the visitor's device.
 function pageHeaders(request, pathname) {
   const headers = { Accept: request.headers.get('Accept') ?? '*/*' };
+  if (!INVITE.test(pathname)) return headers;
   const userAgent = request.headers.get('User-Agent');
-  if (userAgent && INVITE.test(pathname)) headers['User-Agent'] = userAgent;
+  if (userAgent) headers['User-Agent'] = userAgent;
+  // The invite link on the page names this address, not the backend's.
+  headers['x-numa-public-origin'] = new URL(request.url).origin;
   return headers;
 }
 
 /** The invite's details from the backend, or null when it must see the visitor itself. */
-async function inviteDetails(request, env, target, pathname) {
+async function inviteDetails(request, env, url) {
   const secret = env?.NUMA_SHARED_INVITE_PROXY_SECRET;
   const ip = request.headers.get('CF-Connecting-IP');
   if (!secret || !ip) return null;
-  const upstream = await fetch(target, {
-    method: 'POST',
-    headers: { ...pageHeaders(request, pathname), 'x-numa-invite-proxy-secret': secret, 'x-numa-client-ip': ip },
-    redirect: 'manual',
-  });
-  if (upstream.status === 403) return null;
+  let upstream;
+  try {
+    upstream = await fetch(`${BACKEND}/proxied-join/${url.pathname.slice('/join/'.length)}${url.search}`, {
+      method: 'POST',
+      headers: { ...pageHeaders(request, url.pathname), 'x-numa-invite-proxy-secret': secret, 'x-numa-client-ip': ip },
+      redirect: 'manual',
+    });
+  } catch {
+    // Not a redirect: the backend may already have counted this try.
+    return new Response('Couldn’t load the invite. Please try again.', {
+      status: 503,
+      headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
+    });
+  }
+  if (upstream.status === 403 || upstream.status === 404) return null;
   const headers = new Headers(upstream.headers);
   headers.delete('set-cookie');
   return new Response(upstream.body, { status: upstream.status, headers });
@@ -150,7 +163,7 @@ export default {
       });
     }
     if (request.method === 'POST' && INVITE.test(url.pathname)) {
-      const details = await inviteDetails(request, env, target, url.pathname);
+      const details = await inviteDetails(request, env, url);
       if (details) return details;
     }
     return Response.redirect(target, 307);

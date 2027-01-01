@@ -22,6 +22,8 @@ import {
   appConfiguration,
   inviteLanding,
   inviteResolve,
+  inviteResolveProxied,
+  PROXIED_INVITE_PREFIX,
   marketing,
   marketingAsset,
   marketingSubpage,
@@ -62,6 +64,7 @@ http.route({
 });
 http.route({ pathPrefix: "/join/", method: "GET", handler: inviteLanding });
 http.route({ pathPrefix: "/join/", method: "POST", handler: withCors(inviteResolve) });
+http.route({ pathPrefix: PROXIED_INVITE_PREFIX, method: "POST", handler: inviteResolveProxied });
 http.route({ path: "/privacy", method: "GET", handler: privacy });
 http.route({ path: "/support", method: "GET", handler: support });
 http.route({ path: "/terms", method: "GET", handler: terms });

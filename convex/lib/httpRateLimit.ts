@@ -44,17 +44,12 @@ export const PROXY_SECRET_HEADER = "x-numa-invite-proxy-secret";
 export const PROXY_CLIENT_IP_HEADER = "x-numa-client-ip";
 
 /**
- * Who is looking up an invite. The shared.numaworth.com Worker may look one up on a visitor's behalf
- * and name their IP, but only with the secret it shares with this deployment. A request that claims
- * to be the Worker and can't prove it is refused (null), never counted against the Worker's own IP:
- * that would put every visitor in one bucket. Without the secret header the forwarded IP is ignored.
+ * The visitor's IP as named by the shared.numaworth.com Worker, which looks invites up on their
+ * behalf, or null unless it proves itself with the secret it shares with this deployment. Only the
+ * Worker's own route reads this; everywhere else a forwarded IP is ignored.
  */
-export async function inviteRequestSource(
-  ctx: ActionCtx,
-  request: Request,
-): Promise<string | null> {
-  const presented = request.headers.get(PROXY_SECRET_HEADER);
-  if (presented === null) return await trustedRequestSource(ctx, request);
+export function proxiedRequestSource(request: Request): string | null {
+  const presented = request.headers.get(PROXY_SECRET_HEADER) ?? "";
   const expected = process.env.NUMA_SHARED_INVITE_PROXY_SECRET ?? "";
   const ip = request.headers.get(PROXY_CLIENT_IP_HEADER)?.trim() ?? "";
   if (

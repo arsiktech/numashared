@@ -159,6 +159,7 @@ test("invite pages are told the visitor's device; other pages are not", async ()
     const calls = capture();
     await worker.fetch(new Request(`https://shared.numaworth.com${path}`, { headers: { "user-agent": "Example iPhone" } }), env);
     assert.equal(calls[0].init.headers["User-Agent"], expected, path);
+    assert.equal(calls[0].init.headers["x-numa-public-origin"], expected && "https://shared.numaworth.com", path);
   }
 });
 
@@ -174,10 +175,11 @@ test("with the shared secret, invite details are served here and name the visito
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "details");
   assert.equal(response.headers.get("set-cookie"), null);
-  assert.equal(calls[0].url, "https://adept-camel-457.convex.site/join/TEST42?code=TEST42");
+  assert.equal(calls[0].url, "https://adept-camel-457.convex.site/proxied-join/TEST42?code=TEST42");
   assert.deepEqual(calls[0].init.headers, {
     Accept: "*/*",
     "User-Agent": "Example iPhone",
+    "x-numa-public-origin": "https://shared.numaworth.com",
     "x-numa-invite-proxy-secret": inviteEnv.NUMA_SHARED_INVITE_PROXY_SECRET,
     "x-numa-client-ip": "203.0.113.7",
   });
@@ -190,14 +192,23 @@ test("a limited visitor sees the limit, not a redirect around it", async () => {
   assert.equal(response.headers.get("retry-after"), "60");
 });
 
-test("without the secret, or when the backend refuses it, the form goes to the backend itself", async () => {
+test("a backend that can't be reached gives a page to retry, not a crash or a second count", async () => {
+  globalThis.fetch = async () => { throw new TypeError("network"); };
+  const response = await worker.fetch(inviteForm(), inviteEnv);
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /try again/);
+});
+
+test("without the secret, or when the backend refuses it or is too old, the form goes to the backend itself", async () => {
   const unset = capture();
   const redirected = await worker.fetch(inviteForm(), env);
   assert.equal(redirected.status, 307);
   assert.equal(redirected.headers.get("location"), "https://adept-camel-457.convex.site/join/TEST42?code=TEST42");
   assert.equal(unset.length, 0);
 
-  const refused = capture(new Response("{}", { status: 403 }));
-  assert.equal((await worker.fetch(inviteForm(), inviteEnv)).status, 307);
-  assert.equal(refused.length, 1);
+  for (const status of [403, 404]) {
+    const refused = capture(new Response("{}", { status }));
+    assert.equal((await worker.fetch(inviteForm(), inviteEnv)).status, 307);
+    assert.equal(refused.length, 1);
+  }
 });
