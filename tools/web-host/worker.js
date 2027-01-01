@@ -13,8 +13,12 @@
 //   cross-origin redirect drops it), naming this origin so the backend answers with
 //   https://shared.numaworth.com/mcp as the resource. Their limits are per token/connection, not
 //   per IP.
-// - Anything else (sign-in, invite checks, an invite page's "View invite" form): sent straight to
-//   the backend with a 307, so its rate limits see each person's own IP rather than this Worker's.
+// - An invite page's "View invite details" form (POST /join/<token>): looked up here, so the address
+//   stays branded, when the NUMA_SHARED_INVITE_PROXY_SECRET secret is set. It proves to the backend
+//   that the visitor's IP in x-numa-client-ip came from this Worker, so its per-IP limit still counts
+//   each person. Without the secret, or if the backend refuses it, the form gets the 307 below.
+// - Anything else (sign-in, other POSTs): sent straight to the backend with a 307, so its rate limits
+//   see each person's own IP rather than this Worker's.
 const BACKEND = 'https://adept-camel-457.convex.site';
 // Read by apps and scripts, never by a person in a browser: these go to the backend like a POST.
 const API = [/^\/auth\//, /^\/app-config$/, /^\/card-sync\//];
@@ -26,9 +30,10 @@ a{display:inline-block;padding:12px 0;margin-right:1.4rem;color:#1e2420;font-wei
 <body><main><h1>This page doesn’t exist</h1><p>The link may be old or mistyped.</p><a href="/">Numa Shared home</a><a href="/app/">Open the app</a></main></body></html>`;
 const PROXIED = [/^\/mcp(\/.*)?$/, /^\/\.well-known\/oauth-protected-resource(\/mcp)?$/, /^\/card-sync\/spends$/, /^\/pro\/balances$/];
 const PROXY_HEADERS = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'origin', 'access-control-request-method', 'access-control-request-headers'];
+const INVITE = /^\/join\/[^/]+$/;
 // Pages whose address ends in "/". "/changelog" is sent to "/changelog/".
 const FOLDER_PAGES = ['/alternatives/splitwise/', '/free-tools/split-calculator/', '/changelog/'];
-const PAGES = [/^\/$/, /^\/sitemap\.xml$/, /^\/(alternatives\/splitwise|free-tools\/split-calculator|changelog)\/$/, /^\/assets\//, /^\/privacy$/, /^\/support$/, /^\/terms$/, /^\/join\/[^/]+$/, /^\/\.well-known\/apple-app-site-association$/];
+const PAGES = [/^\/$/, /^\/sitemap\.xml$/, /^\/(alternatives\/splitwise|free-tools\/split-calculator|changelog)\/$/, /^\/assets\//, /^\/privacy$/, /^\/support$/, /^\/terms$/, INVITE, /^\/\.well-known\/apple-app-site-association$/];
 
 // FEEDBACK_URL, when set, adds that origin to connect-src. Unset leaves the policy as it is.
 function feedbackOrigin(env) {
@@ -48,6 +53,30 @@ function appContentSecurityPolicy(env) {
   const origin = feedbackOrigin(env);
   if (!origin) return frame;
   return `${frame}; connect-src 'self' https: wss: ${origin}`;
+}
+
+// Invite pages lead with the iPhone app or the web app depending on the visitor's device.
+function pageHeaders(request, pathname) {
+  const headers = { Accept: request.headers.get('Accept') ?? '*/*' };
+  const userAgent = request.headers.get('User-Agent');
+  if (userAgent && INVITE.test(pathname)) headers['User-Agent'] = userAgent;
+  return headers;
+}
+
+/** The invite's details from the backend, or null when it must see the visitor itself. */
+async function inviteDetails(request, env, target, pathname) {
+  const secret = env?.NUMA_SHARED_INVITE_PROXY_SECRET;
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (!secret || !ip) return null;
+  const upstream = await fetch(target, {
+    method: 'POST',
+    headers: { ...pageHeaders(request, pathname), 'x-numa-invite-proxy-secret': secret, 'x-numa-client-ip': ip },
+    redirect: 'manual',
+  });
+  if (upstream.status === 403) return null;
+  const headers = new Headers(upstream.headers);
+  headers.delete('set-cookie');
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 export default {
@@ -97,10 +126,10 @@ export default {
     if (bare && bare !== url.pathname && PAGES.some((p) => p.test(bare))) return Response.redirect(`${url.origin}${bare}${url.search}`, 301);
     const target = `${BACKEND}${url.pathname}${url.search}`;
     if ((request.method === 'GET' || request.method === 'HEAD') && PAGES.some((p) => p.test(url.pathname))) {
-      const upstream = await fetch(target, { method: request.method, headers: { Accept: request.headers.get('Accept') ?? '*/*' }, redirect: 'manual' });
+      const upstream = await fetch(target, { method: request.method, headers: pageHeaders(request, url.pathname), redirect: 'manual' });
       const headers = new Headers(upstream.headers);
       headers.delete('set-cookie');
-      // Submitting the invite page's POST form redirects (307) to the backend; CSP3 enforces
+      // Submitting the invite page's POST form may redirect (307) to the backend; CSP3 enforces
       // form-action on redirect targets, so permit the backend origin alongside 'self'.
       const csp = headers.get('content-security-policy');
       if (csp && url.pathname.startsWith('/join/')) {
@@ -119,6 +148,10 @@ export default {
           'Referrer-Policy': 'no-referrer',
         },
       });
+    }
+    if (request.method === 'POST' && INVITE.test(url.pathname)) {
+      const details = await inviteDetails(request, env, target, url.pathname);
+      if (details) return details;
     }
     return Response.redirect(target, 307);
   },

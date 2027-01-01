@@ -95,22 +95,81 @@ export function readInvitePageConfiguration(
   };
 }
 
+export type InviteDevice = "ios" | "android" | "desktop";
+
+/** What an invite page knows about its visitor and the link they opened. */
+export type InviteVisit = {
+  device: InviteDevice;
+  /** The six-character code, when the link carries one. */
+  code?: string;
+  /** The full invite link, which the iPhone app can open or have pasted. */
+  inviteURL?: string;
+};
+
+/** Which buttons to lead with. An iPad that asks for desktop pages reads as desktop. */
+export function inviteDevice(userAgent: string | null): InviteDevice {
+  if (/iPhone|iPad|iPod/.test(userAgent ?? "")) return "ios";
+  return /Android/i.test(userAgent ?? "") ? "android" : "desktop";
+}
+
 /**
- * The ways to get going from an invite: the web app (with the code filled in), then the iPhone app
- * from the App Store, else from the TestFlight beta when there is no listing.
+ * Copies the invite link when "Get the app" is tapped, so the app can offer to paste it on first
+ * launch. It never holds up the link itself. Invite pages allow exactly this script by its hash.
  */
-function inviteActions(configuration: InvitePageConfiguration, inviteCode?: string): string {
-  const out: string[] = [];
+export const inviteCopyScript = `document.querySelector("[data-copy]").addEventListener("click",function(){try{navigator.clipboard.writeText(this.dataset.copy).catch(function(){})}catch(e){}});`;
+
+/**
+ * The ways to get going from an invite. An iPhone gets the app first (the App Store, else the
+ * TestFlight beta); everything else gets the web app first. Android is offered no app: there is none
+ * on Google Play.
+ */
+function inviteActions(configuration: InvitePageConfiguration, visit: InviteVisit): string {
+  const ios = visit.device === "ios";
+  const links: { href: string; label: string; copy?: string }[] = [];
   if (configuration.webAppURL) {
-    const href = `${configuration.webAppURL}/join${inviteCode ? `?code=${encodeURIComponent(inviteCode)}` : ""}`;
-    out.push(`<a class="button" rel="noopener noreferrer" href="${escapeHTML(href)}">Open in your browser</a>`);
+    links.push({
+      href: `${configuration.webAppURL}/join${visit.code ? `?code=${encodeURIComponent(visit.code)}` : ""}`,
+      label: "Open in your browser",
+    });
   }
-  if (configuration.appStoreURL) {
-    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.appStoreURL)}">Download on the App Store</a>`);
-  } else if (configuration.testFlightURL) {
-    out.push(`<a class="button secondary" rel="noopener noreferrer" href="${escapeHTML(configuration.testFlightURL)}">Get the iPhone app (TestFlight beta)</a>`);
+  const storeURL = configuration.appStoreURL ?? configuration.testFlightURL;
+  if (storeURL && visit.device !== "android") {
+    const beta = !configuration.appStoreURL;
+    const app = ios
+      ? { href: storeURL, label: beta ? "Get the app (TestFlight beta)" : "Get the app", copy: visit.inviteURL }
+      : { href: storeURL, label: beta ? "Get the iPhone app (TestFlight beta)" : "Download on the App Store" };
+    if (ios) links.unshift(app); else links.push(app);
   }
-  return out.length ? `<p class="actions">${out.join(" ")}</p>` : "";
+  if (!links.length) return "";
+  const buttons = links.map(({ href, label, copy }, index) =>
+    `<a class="button${index ? " secondary" : ""}" rel="noopener noreferrer"${copy ? ` data-copy="${escapeHTML(copy)}"` : ""} href="${escapeHTML(href)}">${label}</a>`);
+  const script = links.some((link) => link.copy) ? `<script>${inviteCopyScript}</script>` : "";
+  return `<p class="actions">${buttons.join(" ")}</p>${script}`;
+}
+
+/** The code in large type. */
+function inviteCodeBlock(visit: InviteVisit): string {
+  return visit.code
+    ? `<p class="code"><span>Invite code</span><strong>${escapeHTML(visit.code)}</strong></p>`
+    : "";
+}
+
+function inviteHelp(visit: InviteVisit): string {
+  if (visit.device === "android") {
+    return visit.code ? "<p class=\"help\">If you’re asked for a code in Join, type this one.</p>" : "";
+  }
+  return `<p class="help">Already installed? Tap the link again.<br>After installing, open the link again${visit.code ? " or type this code in Join" : ""}.</p>`;
+}
+
+/** Styles for invite pages and, for Safari on iPhone and iPad, Apple's banner that opens the app on this invite. */
+function inviteHead(configuration: InvitePageConfiguration, visit: InviteVisit): string {
+  const appId = configuration.appStoreURL
+    ? /\/id(\d+)(?:\/|$)/.exec(new URL(configuration.appStoreURL).pathname)?.[1]
+    : undefined;
+  const banner = appId && visit.device === "ios"
+    ? `<meta name="apple-itunes-app" content="app-id=${appId}${visit.inviteURL ? `, app-argument=${escapeHTML(visit.inviteURL)}` : ""}">\n`
+    : "";
+  return `${banner}<style>.code{margin:24px 0;padding:16px 20px;border:1px solid #ddd7ca;border-radius:16px;text-align:center}.code span{display:block;font-size:.9rem;color:#686258}.code strong{font-size:2.2rem;line-height:1.3;letter-spacing:.14em;margin-right:-.14em;-webkit-user-select:all;user-select:all}@media(max-width:480px){.actions .button{flex:1 1 100%;text-align:center}}@media(prefers-color-scheme:dark){.code{border-color:#454139}.code span{color:#bdb8ae}}</style>`;
 }
 
 export function readPrivacyPageConfiguration(
@@ -247,7 +306,7 @@ export function homeAsset(name: string): HomeAsset | null {
 
 export function genericInviteHTML(
   configuration: InvitePageConfiguration,
-  inviteCode?: string,
+  visit: InviteVisit,
 ): string {
   return page({
     title: "Numa Shared invite",
@@ -255,31 +314,30 @@ export function genericInviteHTML(
     head: `<meta property="og:title" content="Numa Shared invite">
 <meta property="og:description" content="A private invitation to share household expenses in Numa Shared.">
 <meta property="og:type" content="website">
-<meta name="robots" content="noindex,nofollow">`,
+<meta name="robots" content="noindex,nofollow">
+${inviteHead(configuration, visit)}`,
     body: `<h1>Numa Shared invite</h1>
 <p>Someone invited you to a shared household. Details stay private until you choose to view them.</p>
-<form method="post"><button class="button secondary" type="submit">View invite details</button></form>
-${inviteActions(configuration, inviteCode)}
-<small>If the app is already installed, return to the message and tap the invite link again. You can also enter the six-character code in Join.</small>`,
+${inviteCodeBlock(visit)}
+${inviteActions(configuration, visit)}
+${inviteHelp(visit)}
+<form method="post"><button class="button secondary" type="submit">View invite details</button></form>`,
   });
 }
 
 export function invitePreviewHTML(
   preview: PublicInvitePreview,
   configuration: InvitePageConfiguration,
-  inviteCode?: string,
+  visit: InviteVisit,
 ): string {
   let heading: string;
   let detail: string;
-  let codeInstruction = "";
+  const active = preview.status === "active";
   if (preview.status === "active") {
     heading = preview.potName ? `Join ${preview.potName}` : "Join a shared household";
     detail = preview.kind === "potLink"
       ? "This link needs the household owner’s approval before any history becomes visible."
       : "This private invite can be claimed once.";
-    if (inviteCode) {
-      codeInstruction = `<p>Enter <strong>${escapeHTML(inviteCode)}</strong> in Join after installing.</p>`;
-    }
   } else if (preview.status === "expired") {
     heading = "This invite expired";
     detail = "Ask the household owner for a new invite.";
@@ -296,8 +354,9 @@ export function invitePreviewHTML(
   return page({
     title: heading,
     description: "Numa Shared invite status.",
-    body: `<h1>${escapeHTML(heading)}</h1><p>${escapeHTML(detail)}</p>${codeInstruction}
-${preview.status === "active" ? inviteActions(configuration, inviteCode) : ""}`,
+    head: active ? inviteHead(configuration, visit) : undefined,
+    body: `<h1>${escapeHTML(heading)}</h1><p>${escapeHTML(detail)}</p>
+${active ? `${inviteCodeBlock(visit)}\n${inviteActions(configuration, visit)}\n${inviteHelp(visit)}` : ""}`,
   });
 }
 

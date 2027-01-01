@@ -2,6 +2,7 @@ import { anyApi } from "convex/server";
 
 import type { ActionCtx } from "../_generated/server";
 import { hashIdentityRateKey, IdentityError } from "./identity";
+import { constantTimeEqual } from "./jwt";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -37,6 +38,31 @@ export async function trustedRequestSource(
     return "anonymous-local-request-source";
   }
   throw new IdentityError("REQUEST_SOURCE_UNAVAILABLE", 503);
+}
+
+export const PROXY_SECRET_HEADER = "x-numa-invite-proxy-secret";
+export const PROXY_CLIENT_IP_HEADER = "x-numa-client-ip";
+
+/**
+ * Who is looking up an invite. The shared.numaworth.com Worker may look one up on a visitor's behalf
+ * and name their IP, but only with the secret it shares with this deployment. A request that claims
+ * to be the Worker and can't prove it is refused (null), never counted against the Worker's own IP:
+ * that would put every visitor in one bucket. Without the secret header the forwarded IP is ignored.
+ */
+export async function inviteRequestSource(
+  ctx: ActionCtx,
+  request: Request,
+): Promise<string | null> {
+  const presented = request.headers.get(PROXY_SECRET_HEADER);
+  if (presented === null) return await trustedRequestSource(ctx, request);
+  const expected = process.env.NUMA_SHARED_INVITE_PROXY_SECRET ?? "";
+  const ip = request.headers.get(PROXY_CLIENT_IP_HEADER)?.trim() ?? "";
+  if (
+    expected.length < 32
+    || !constantTimeEqual(presented, expected)
+    || !/^[0-9a-f.:]{3,45}$/i.test(ip)
+  ) return null;
+  return ip;
 }
 
 export async function consumePrivacySafeRateLimits(

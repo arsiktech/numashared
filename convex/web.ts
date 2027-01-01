@@ -5,7 +5,7 @@ import { httpAction, internalQuery } from "./_generated/server";
 import { requireApprovedWriteTarget } from "./lib/deployment";
 import {
   consumePrivacySafeRateLimits,
-  trustedRequestSource,
+  inviteRequestSource,
 } from "./lib/httpRateLimit";
 import {
   hashInviteCode,
@@ -21,6 +21,8 @@ import {
   aasaDocument,
   genericInviteHTML,
   homeAsset,
+  inviteCopyScript,
+  inviteDevice,
   invitePreviewHTML,
   marketingHTML,
   privacyHTML,
@@ -30,6 +32,7 @@ import {
   readSupportPageConfiguration,
   supportHTML,
   termsHTML,
+  type InviteVisit,
   type PublicInvitePreview,
 } from "./lib/webContent";
 import { sitemapXML, subpageTemplates } from "./lib/homePage.generated";
@@ -98,6 +101,20 @@ function htmlResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: htmlSecurityHeaders });
 }
 
+/** An invite page. Only when it carries the copy script does its policy allow one: that exact script. */
+async function inviteResponse(body: string): Promise<Response> {
+  const response = htmlResponse(body);
+  if (body.includes("<script>")) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteCopyScript));
+    const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    response.headers.set(
+      "Content-Security-Policy",
+      `${htmlSecurityHeaders["Content-Security-Policy"]}; script-src 'sha256-${hash}'`,
+    );
+  }
+  return response;
+}
+
 function wantsJSON(request: Request): boolean {
   return request.headers.get("accept")?.toLowerCase().includes("application/json")
     ?? false;
@@ -119,6 +136,24 @@ function credentialFromRequest(request: Request): InviteCredential | null {
   } catch {
     return null;
   }
+}
+
+function inviteVisit(
+  request: Request,
+  credential: InviteCredential | null,
+  webAppURL: string | undefined,
+): InviteVisit {
+  const url = new URL(request.url);
+  const code = credential?.displayCode
+    ?? normalizeInviteCode(url.searchParams.get("code") ?? "")
+    ?? undefined;
+  // The web app and invite links share the branded address; this request may have reached the
+  // backend's own.
+  const origin = webAppURL ? new URL(webAppURL).origin : url.origin;
+  let inviteURL: string | undefined;
+  if (credential?.kind === "code") inviteURL = `${origin}/join/${credential.value}`;
+  else if (credential && code) inviteURL = `${origin}/join/${credential.value}?code=${code}`;
+  return { device: inviteDevice(request.headers.get("user-agent")), code, inviteURL };
 }
 
 export const invitePreviewByCredentialHash = internalQuery({
@@ -248,10 +283,13 @@ export const marketingAsset = httpAction(async (_ctx, request) => {
 
 export const inviteLanding = httpAction(async (_ctx, request) => {
   try {
-    // The code in the link only pre-fills the web app's Join screen; it reveals nothing by itself.
-    const code = new URL(request.url).searchParams.get("code");
-    return htmlResponse(genericInviteHTML(readInvitePageConfiguration(process.env),
-      code ? normalizeInviteCode(code) ?? undefined : undefined));
+    // The code comes from the link itself (/join/<token>?code=<CODE> or /join/<CODE>); showing it
+    // back looks nothing up and reveals nothing new.
+    const configuration = readInvitePageConfiguration(process.env);
+    return await inviteResponse(genericInviteHTML(
+      configuration,
+      inviteVisit(request, credentialFromRequest(request), configuration.webAppURL),
+    ));
   } catch {
     return unavailableResponse();
   }
@@ -264,7 +302,9 @@ export const inviteResolve = httpAction(async (ctx, request) => {
     const now = Date.now();
     const credential = credentialFromRequest(request);
     const secret = readInviteTicketSecret(process.env);
-    const source = await trustedRequestSource(ctx, request);
+    const source = await inviteRequestSource(ctx, request);
+    // The Worker answers this by sending the visitor here directly, where their own IP is seen.
+    if (source === null) return jsonResponse({ status: "proxyNotVerified" }, 403);
     const rateLimit = await consumePrivacySafeRateLimits(ctx, secret, [
       {
         namespace: "invite-preview-source",
@@ -315,10 +355,11 @@ export const inviteResolve = httpAction(async (ctx, request) => {
     }
     if (preview.status !== "active") {
       if (asJSON) return jsonResponse(preview);
-      return htmlResponse(invitePreviewHTML(
+      const configuration = readInvitePageConfiguration(process.env);
+      return await inviteResponse(invitePreviewHTML(
         preview,
-        readInvitePageConfiguration(process.env),
-        credential?.displayCode ?? undefined,
+        configuration,
+        inviteVisit(request, credential, configuration.webAppURL),
       ));
     }
 
@@ -329,10 +370,11 @@ export const inviteResolve = httpAction(async (ctx, request) => {
       expiresAt: preview.expiresAt,
     };
     if (!asJSON) {
-      return htmlResponse(invitePreviewHTML(
+      const configuration = readInvitePageConfiguration(process.env);
+      return await inviteResponse(invitePreviewHTML(
         publicPreview,
-        readInvitePageConfiguration(process.env),
-        credential?.displayCode ?? undefined,
+        configuration,
+        inviteVisit(request, credential, configuration.webAppURL),
       ));
     }
     return jsonResponse({

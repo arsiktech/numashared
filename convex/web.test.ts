@@ -355,7 +355,7 @@ describe("free-host web entry", () => {
     expect(body).not.toContain("Casa Mar");
 
     // A code that isn't one is left out of the link rather than echoed.
-    expect(await (await t.fetch("/join/abc-123?code=%3Cb%3E")).text()).toContain('href="https://shared.example.com/app/join">');
+    expect(await (await t.fetch(`/join/${"a".repeat(32)}?code=%3Cb%3E`)).text()).toContain('href="https://shared.example.com/app/join">');
 
     vi.stubEnv("NUMA_SHARED_TESTFLIGHT_URL", "https://example.com/join/AbCd1234");
     expect((await t.fetch("/join/abc-123")).status).toBe(503);
@@ -369,6 +369,90 @@ describe("free-host web entry", () => {
     const body = await (await t.fetch("/join/abc-123")).text();
     expect(body).toContain('href="https://apps.apple.com/app/id1234567890">Download on the App Store');
     expect(body).not.toContain("testflight.apple.com");
+  });
+
+  describe("invite pages by device", () => {
+    const userAgents = {
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1",
+      android: "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36",
+      desktop: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36",
+    };
+    const token = "device-link-token-0123456789abcdef01234567";
+    const landing = async (device: keyof typeof userAgents, path: string) => {
+      const response = await convexTest(schema, modules).fetch(path, { headers: { "User-Agent": userAgents[device] } });
+      return { csp: response.headers.get("content-security-policy"), body: await response.text() };
+    };
+    const buttons = (body: string) => [...body.matchAll(/<a class="(button[^"]*)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+
+    beforeEach(() => {
+      vi.stubEnv("NUMA_SHARED_APP_STORE_URL", "https://apps.apple.com/app/numa-shared/id6790012321");
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "https://shared.example.com/app");
+    });
+
+    test("an iPhone gets the app first, with the invite kept in the banner and on the clipboard", async () => {
+      const { body, csp } = await landing("iphone", `/join/${token}?code=test42`);
+      const invite = `https://shared.example.com/join/${token}?code=TEST42`;
+      expect(buttons(body)).toEqual([["button", "Get the app"], ["button secondary", "Open in your browser"]]);
+      expect(body).toContain(`<meta name="apple-itunes-app" content="app-id=6790012321, app-argument=${invite}">`);
+      expect(body).toContain(`data-copy="${invite}"`);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("Already installed? Tap the link again.");
+      expect(body).toContain("After installing, open the link again or type this code in Join.");
+
+      const script = /<script>([\s\S]*?)<\/script>/.exec(body)![1];
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script)));
+      expect(csp).toContain(`script-src 'sha256-${btoa(String.fromCharCode(...digest))}'`);
+      expect(csp).not.toContain("script-src 'unsafe-inline'");
+    });
+
+    test("Android gets the web app and no store", async () => {
+      const { body, csp } = await landing("android", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([["button", "Open in your browser"]]);
+      expect(body).not.toMatch(/apps\.apple\.com|apple-itunes-app|install/i);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(csp).not.toContain("script-src");
+    });
+
+    test("a desktop gets the web app first and the App Store second", async () => {
+      const { body, csp } = await landing("desktop", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([["button", "Open in your browser"], ["button secondary", "Download on the App Store"]]);
+      expect(csp).not.toContain("script-src");
+    });
+
+    test("a code-only link keeps its code all the way into the web app", async () => {
+      const { body } = await landing("iphone", "/join/test-42");
+      expect(body).toContain('href="https://shared.example.com/app/join?code=TEST42"');
+      expect(body).toContain('data-copy="https://shared.example.com/join/TEST42"');
+    });
+  });
+
+  test("the web host's invite lookups are limited by the visitor's IP, and only with its secret", async () => {
+    const secret = "made-up-proxy-secret-0123456789abcdef";
+    const t = convexTest(schema, modules);
+    let n = 0;
+    const lookUp = async (ip: string, headers: Record<string, string> = { "x-numa-invite-proxy-secret": secret }) => {
+      n += 1;
+      return (await t.fetch(`/join/P${String(n).padStart(5, "0")}`, {
+        method: "POST",
+        headers: { Accept: "application/json", "x-numa-client-ip": ip, ...headers },
+      })).status;
+    };
+
+    // No secret on this deployment: nobody can speak for a visitor.
+    expect(await lookUp("203.0.113.1")).toBe(403);
+    expect(await lookUp("203.0.113.1", { "x-numa-invite-proxy-secret": "" })).toBe(403);
+
+    vi.stubEnv("NUMA_SHARED_INVITE_PROXY_SECRET", secret);
+    expect(await lookUp("203.0.113.1", { "x-numa-invite-proxy-secret": `${secret}x` })).toBe(403);
+    expect(await lookUp("not an ip")).toBe(403);
+
+    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp("203.0.113.1")).toBe(200);
+    expect(await lookUp("203.0.113.1")).toBe(429);
+    expect(await lookUp("2001:db8::1")).toBe(200);
+
+    // Without the secret header a forwarded IP is ignored: changing it doesn't buy more tries.
+    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp(`198.51.100.${attempt}`, {})).toBe(200);
+    expect(await lookUp("198.51.100.99", {})).toBe(429);
   });
 
   test("the web app's origin, and only it, may call the endpoints it uses", async () => {
@@ -529,7 +613,8 @@ describe("free-host web entry", () => {
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(body).toContain("Casa Mar");
     expect(body).toContain("This link needs the household owner’s approval");
-    expect(body).toContain("Enter <strong>HTML12</strong> in Join after installing");
+    expect(body).toContain("<strong>HTML12</strong>");
+    expect(body).toContain("type this code in Join");
     expect(body).not.toContain("claimTicket");
     expect(body).not.toMatch(/[a-f0-9]{64}/);
   });
