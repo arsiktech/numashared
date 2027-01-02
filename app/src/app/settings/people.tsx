@@ -12,6 +12,7 @@ import { online } from '@/sync/runtime';
 import { groupLimitWords } from '@/sync/contract';
 import { Close, Lock } from '@/ui/icons';
 import { haptic, Pill, Press, T } from '@/ui/primitives';
+import { useInlineCancel } from '@/ui/sheet-focus';
 import { useTheme } from '@/ui/theme';
 import { alpha, fonts } from '@/ui/tokens';
 import { nameOf, useHousehold } from '@/features/hooks';
@@ -32,6 +33,7 @@ export default function PeopleScreen() {
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [removing, setRemoving] = useState<ID | null>(null);
+  const removal = useInlineCancel(removing !== null, () => setRemoving(null));
   const [busy, setBusy] = useState(false);
   const pillBg = usePillBg();
   if (!h) return <Redirect href="/welcome" />;
@@ -154,10 +156,10 @@ export default function PeopleScreen() {
                 }
                 if (removing === pid) {
                   return (
-                    <View key={pid} style={[style, { flexWrap: 'wrap', paddingVertical: 10 }]} accessibilityLiveRegion="polite">
+                    <View key={pid} ref={removal.row} style={[style, { flexWrap: 'wrap', paddingVertical: 10 }]} accessibilityLiveRegion="polite">
                       <T style={{ flex: 1, minWidth: 160, fontFamily: fonts.semibold, fontSize: 15, color: t.ink }}>Remove {p.name}?</T>
-                      <Pill small label={busy ? 'Removing…' : 'Remove'} onPress={busy ? undefined : () => remove(pid)} accessibilityLabel={`Yes, remove ${p.name}`} />
-                      <Pill small light label="Keep" onPress={() => setRemoving(null)} style={{ backgroundColor: alpha(t.ink, 0.09) }} accessibilityLabel={`Keep ${p.name}`} />
+                      <Pill small sheetReturn="skip" label={busy ? 'Removing…' : 'Remove'} onPress={busy ? undefined : () => remove(pid)} accessibilityLabel={`Yes, remove ${p.name}`} />
+                      <Pill small light sheetReturn="fallback" label="Keep" onPress={removal.cancel} style={{ backgroundColor: alpha(t.ink, 0.09) }} accessibilityLabel={`Keep ${p.name}`} />
                     </View>
                   );
                 }

@@ -55,7 +55,7 @@ export function WebTopBar() {
         <MiniOrb size={30} />
         {desk ? <T style={{ fontFamily: fonts.display, fontSize: 19, letterSpacing: -0.4 }}>Numa Shared</T> : null}
       </Press>
-      <Press onPress={() => openSheet({ type: 'households' })} accessibilityLabel={`Household: ${h.name}. Switch`}
+      <Press sheetReturn="opener" onPress={() => openSheet({ type: 'households' })} accessibilityLabel={`Household: ${h.name}. Switch`}
         style={{ height: 40, paddingLeft: 16, paddingRight: 12, borderRadius: 20, backgroundColor: c.chip, flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 260 }}>
         <T numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 16, flexShrink: 1 }}>{h.name}</T>
         <ChevDown size={16} color={c.ink} />
@@ -68,14 +68,14 @@ export function WebTopBar() {
         <T numberOfLines={1} style={{ flex: 1, fontSize: 14.5, color: c.ink2 }}>Search history</T>
         <Kbd k="/" />
       </Press>
-      <Press onPress={() => openSheet({ type: 'repay' })} accessibilityLabel="Repay" accessibilityHint="Shortcut: R"
+      <Press sheetReturn="opener" onPress={() => openSheet({ type: 'repay' })} accessibilityLabel="Repay" accessibilityHint="Shortcut: R"
         style={{ height: 44, minWidth: 44, paddingLeft: 14, paddingRight: 10, borderRadius: 22, backgroundColor: c.card, borderWidth: 1, borderColor: c.hair,
           flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Repay size={18} color={c.ink} />
         <T style={{ fontFamily: fonts.semibold, fontSize: 16 }}>Repay</T>
         <Kbd k="R" />
       </Press>
-      <Press onPress={() => openSheet({ type: 'add' })} accessibilityLabel="New expense" accessibilityHint="Shortcut: N"
+      <Press sheetReturn="opener" onPress={() => openSheet({ type: 'add' })} accessibilityLabel="New expense" accessibilityHint="Shortcut: N"
         style={{ height: 40, paddingLeft: 14, paddingRight: 10, borderRadius: 20, backgroundColor: c.ink, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Plus size={18} color={c.bg} />
         <T style={{ fontFamily: fonts.semibold, fontSize: 16, color: c.bg }}>New expense</T>

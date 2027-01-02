@@ -12,7 +12,7 @@ import { TEXT_CAP } from './textScale';
 
 const WINDOW = 8000;
 
-export function UndoLane() {
+export function UndoLane({ onUndone }: { onUndone?: () => void }) {
   const { c, layout } = useTheme();
   const insets = useSafeAreaInsets();
   const last = useStore((s) => s.recent[s.recent.length - 1] ?? null);
@@ -40,9 +40,10 @@ export function UndoLane() {
       <View accessibilityLiveRegion="polite" style={{ width: layout === 'phone' ? '92%' : 420, minHeight: 56, paddingVertical: 6, borderRadius: 28, backgroundColor: c.lane, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 6, gap: 10,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 14, shadowOffset: { width: 0, height: 12 }, elevation: 10 }}>
         <T numberOfLines={2} maxFontSizeMultiplier={TEXT_CAP.label} style={{ flex: 1, color: c.laneInk, fontFamily: fonts.semibold, fontSize: 15 }}>{last.label}</T>
-        <Press accessibilityLabel={`Undo ${last.label}`} onPress={() => {
+        <Press sheetReturn="skip" accessibilityLabel={`Undo ${last.label}`} onPress={() => {
           quietOpens(500);
           const ok = undo(last.eventId);
+          if (ok) onUndone?.();
           haptic.medium();
           showToast(ok ? 'Undone. Nothing was shared.' : 'Already shared. Void it from history.');
         }} style={{ minHeight: 44, paddingLeft: 10, paddingRight: 16, borderRadius: 22, backgroundColor: alpha(c.laneInk, 0.14), flexDirection: 'row', alignItems: 'center', gap: 8 }}>
