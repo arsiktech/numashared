@@ -26,7 +26,7 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontFiles);
   const [ready, setReady] = useState(false);
   const [cyrillicReady, setCyrillicReady] = useState(!isWeb);
-  useEffect(() => { hydrate().then(loadInviteOffer).finally(() => { setReady(true); startSyncRuntime(); }); }, []);
+  useEffect(() => { hydrate().finally(() => { setReady(true); startSyncRuntime(); void loadInviteOffer(); }); }, []);
   useEffect(() => {
     if (!fontsLoaded) return;
     let cancel = false;

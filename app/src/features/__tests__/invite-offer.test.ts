@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', failWrite: '', keychainReads: 0, clipboard: '' as string | Error, reads: 0,
+  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', failWrite: '', keychainReads: 0, keychainSaving: null as Promise<void> | null, clipboard: '' as string | Error, reads: 0,
   session: null as { accountId: string } | null, native: true,
 }));
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -18,7 +18,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 }));
 vi.mock('expo-secure-store', () => ({
   getItemAsync: async (k: string) => { h.keychainReads++; return h.keychain.get(k) ?? null; },
-  setItemAsync: async (k: string, v: string) => { h.keychain.set(k, v); },
+  setItemAsync: async (k: string, v: string) => { await h.keychainSaving; h.keychain.set(k, v); },
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => (h.native ? {} : null) }));
@@ -90,7 +90,7 @@ const saved = () => h.disk.has(KEY);
 const visible = () => offer.inviteOfferVisible(store.getState(), !!h.session, offer.inviteOfferHandled());
 
 beforeEach(() => {
-  h.disk.clear(); h.keychain.clear(); h.keychainReads = 0; h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
+  h.disk.clear(); h.keychain.clear(); h.keychainReads = 0; h.keychainSaving = null; h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
 });
 
 describe('when the offer shows', () => {
@@ -104,12 +104,12 @@ describe('when the offer shows', () => {
 
   test('never again after Not now', async () => {
     await launch();
-    offer.retireInviteOffer();
+    await offer.retireInviteOffer();
     expect(visible()).toBe(false);
     h.keychainReads = 0;
     await launch();
     expect(visible()).toBe(false);
-    expect(h.keychainReads).toBe(0); // launch waits for this, so it stays off the Keychain
+    expect(h.keychainReads).toBe(0);
   });
 
   test('not while there is a household, and never once the app was launched with one', async () => {
@@ -123,13 +123,33 @@ describe('when the offer shows', () => {
     expect(visible()).toBe(false);
   });
 
-  test('never again after Not now, even when app storage refuses the write', async () => {
+  // Once the card is gone or Join is open, stopping the app at any moment can't bring the offer back.
+  test.each(['Not now', 'a paste'])('when app storage refuses the write, %s finishes only once the Keychain has it', async (how) => {
     await launch();
     h.failWrite = KEY;
-    offer.retireInviteOffer();
-    await vi.waitFor(() => expect(h.keychain.size).toBe(1));
+    h.clipboard = INVITE;
+    let save = () => {};
+    h.keychainSaving = new Promise((done) => { save = done; });
+    const open = vi.fn();
+    const answering = how === 'Not now' ? offer.retireInviteOffer() : offer.pasteInvite(open);
+    await new Promise((done) => setTimeout(done, 0));
+    expect(h.keychain.size).toBe(0);
+    expect(visible()).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    save();
+    await answering;
+    expect(visible()).toBe(false);
+    expect(open).toHaveBeenCalledTimes(how === 'Not now' ? 0 : 1);
     h.failWrite = '';
     await launch();
+    expect(visible()).toBe(false);
+  });
+
+  test('closes even when nothing can be saved', async () => {
+    await launch();
+    h.failWrite = KEY;
+    h.keychainSaving = Promise.reject(new Error('keychain refused'));
+    await offer.retireInviteOffer();
     expect(visible()).toBe(false);
   });
 
@@ -176,7 +196,7 @@ describe('pasteInvite', () => {
     h.clipboard = INVITE;
     const open = vi.fn();
     const pasting = offer.pasteInvite(open);
-    offer.retireInviteOffer();
+    void offer.retireInviteOffer(); // still saving when the paste arrives
     expect(await pasting).toBeNull();
     expect(open).not.toHaveBeenCalled();
   });

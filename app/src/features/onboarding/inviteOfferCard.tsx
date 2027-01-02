@@ -35,7 +35,7 @@ export function InviteOfferCard() {
           <T style={{ fontSize: 14, lineHeight: 19, color: c.warnInk }}>{error}</T>
         </View>
       ) : null}
-      <Press onPress={retireInviteOffer} accessibilityLabel="Not now. Hide the invite link offer"
+      <Press onPress={() => { void retireInviteOffer(); }} accessibilityLabel="Not now. Hide the invite link offer"
         style={{ minHeight: 44, alignSelf: 'center', justifyContent: 'center', paddingHorizontal: 12 }}>
         <T style={{ fontFamily: fonts.semibold, fontSize: 15, color: c.ink2 }}>Not now</T>
       </Press>

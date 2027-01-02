@@ -16,6 +16,8 @@ const FALLBACK_KEY = 'numa-shared.invite-offer.v1';
 
 // Handled until the device says otherwise, so the offer never flashes up and away.
 let handled = true;
+/** The answer being saved, from the tap until it is on the device. */
+let retiring: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const inviteOfferHandled = () => handled;
@@ -26,17 +28,17 @@ const isEmpty = (s: State) => s.households.length === 0 && !s.locked
 
 /**
  * Reads whether the offer was already used or dismissed. Call once at launch, after the store is
- * hydrated. An app that is already in use is past its first launch, so the offer is retired there:
+ * hydrated, without holding the app back for it: Welcome adds the offer when this finishes.
+ * An app that is already in use is past its first launch, so the offer is retired there:
  * signing out or leaving a household later must not bring it up.
  */
 export async function loadInviteOffer(): Promise<void> {
   if (!canReadClipboard || couldNotReadSavedState()) return;
   try {
-    // Launch waits for this, so once the offer is handled it must not touch the Keychain.
     if (await AsyncStorage.getItem(KEY)) return;
     const [fallback, session] = await Promise.all([SecureStore.getItemAsync(FALLBACK_KEY), loadSession()]);
     if (fallback) return;
-    if (session || !isEmpty(getState())) { retireInviteOffer(); return; }
+    if (session || !isEmpty(getState())) { void retireInviteOffer(); return; }
     handled = false;
     for (const l of listeners) l();
   } catch {
@@ -44,13 +46,19 @@ export async function loadInviteOffer(): Promise<void> {
   }
 }
 
-/** The offer was used or dismissed: never show it again. */
-export function retireInviteOffer(): void {
-  handled = true;
-  for (const l of listeners) l();
-  AsyncStorage.setItem(KEY, 'handled')
+/**
+ * The offer was used or dismissed: never show it again. It closes once that is saved, so an app
+ * stopped right after it closed can't bring it back.
+ */
+export function retireInviteOffer(): Promise<void> {
+  retiring ??= AsyncStorage.setItem(KEY, 'handled')
     .catch(() => SecureStore.setItemAsync(FALLBACK_KEY, 'handled'))
-    .catch(() => {});
+    .catch(() => {}) // nowhere to save it: close anyway
+    .then(() => {
+      handled = true;
+      for (const l of listeners) l();
+    });
+  return retiring;
 }
 
 export function inviteOfferVisible(s: State, signedIn: boolean, alreadyHandled: boolean): boolean {
@@ -72,11 +80,11 @@ export const PASTE_NOT_INVITE = 'That isn’t a complete Numa Shared invite link
  */
 export async function pasteInvite(open: (link: InviteLink) => void): Promise<string | null> {
   const text = await readClipboard().catch(() => '');
-  if (handled) return null; // dismissed while iOS was still asking
+  if (handled || retiring) return null; // dismissed while iOS was still asking
   if (!text.trim()) return PASTE_EMPTY; // also what iOS gives after "Don’t Allow Paste"
   const link = parseInviteLink(text);
   if (!link) return PASTE_NOT_INVITE;
-  retireInviteOffer();
+  await retireInviteOffer();
   open(link);
   return null;
 }
