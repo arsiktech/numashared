@@ -1,9 +1,9 @@
 // Welcome. Phone: the two-band hero ("Share the" / "house money.") with the orb on the seam and the
 // actions on a paper sheet below. Tablet and desk web: the hero fills the left half and the actions
 // sit in a card on the right. Two ways in: start a household, or join one with an invite.
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadSample, unlock, useStore } from '@/store/store';
 import { Lock } from '@/ui/icons';
@@ -17,6 +17,8 @@ import { InviteOfferCard } from '@/features/onboarding/inviteOfferCard';
 
 export default function Welcome() {
   const { layout } = useTheme();
+  // Leaving Welcome cancels a paste. Here, not in the card, which a rotation can remount.
+  useFocusEffect(useCallback(() => cancelPaste, []));
   return layout === 'phone' ? <PhoneWelcome /> : <DeskWelcome />;
 }
 

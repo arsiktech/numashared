@@ -24,7 +24,7 @@ const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const inviteOfferHandled = () => handled;
-export const inviteOfferBusy = () => !!(pasting || saving);
+export const inviteOfferBusy = () => (pasting ? 'paste' : saving ? 'answer' : null);
 
 /** No household on this device, shown, locked or parked for another account. */
 const isEmpty = (s: State) => s.households.length === 0 && !s.locked
@@ -38,25 +38,31 @@ const isEmpty = (s: State) => s.households.length === 0 && !s.locked
  */
 export async function loadInviteOffer(): Promise<void> {
   if (!canReadClipboard || couldNotReadSavedState()) return;
-  try {
-    if (await AsyncStorage.getItem(KEY)) return;
-    subscribeSession(endOnceInUse);
-    subscribeStore(endOnceInUse);
-    const [fallback] = await Promise.all([SecureStore.getItemAsync(FALLBACK_KEY), loadSession()]);
-    endOnceInUse();
-    if (fallback || saving) return;
-    handled = false;
-    notify();
-  } catch {
-    // Unreadable storage: leave the offer out. Join with an invite is still there.
-  }
-}
-
-/** A session or household, even one that goes away again, ends the offer at once. */
-function endOnceInUse() {
-  if (!currentSession() && isEmpty(getState())) return;
-  void save();
-  close();
+  // A session or household, even one that goes away again, ends the offer. Watch from the start, but
+  // don't write before knowing that the offer is still unanswered.
+  let used = false, unanswered = false;
+  const watch = () => {
+    used ||= !!currentSession() || !isEmpty(getState());
+    if (!used || !unanswered) return;
+    stop();
+    void save();
+    close();
+  };
+  const stops = [subscribeSession(watch), subscribeStore(watch)];
+  const stop = () => { for (const s of stops) s(); };
+  watch();
+  // Unreadable storage leaves the offer out of this launch. Join with an invite is still there.
+  let unreadable = false;
+  const failed = () => { unreadable = true; return null; };
+  if (await AsyncStorage.getItem(KEY).catch(failed)) return stop();
+  unanswered = true;
+  watch();
+  const [fallback] = await Promise.all([SecureStore.getItemAsync(FALLBACK_KEY).catch(failed), loadSession().catch(failed)]);
+  if (fallback) return stop();
+  watch();
+  if (unreadable || saving) return;
+  handled = false;
+  notify();
 }
 
 function save(): Promise<void> {

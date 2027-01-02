@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
+const KEY = vi.hoisted(() => 'numa-shared/invite-offer/v1');
 const h = vi.hoisted(() => ({
-  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', failWrite: '', keychainReads: 0, keychainSaving: null as Promise<void> | null, keychainReading: null as Promise<void> | null,
+  disk: new Map<string, string>(), keychain: new Map<string, string>(), failRead: '', diskReading: null as Promise<void> | null, keyReads: 0, writes: 0, failWrite: '', keychainReads: 0, keychainSaving: null as Promise<void> | null, keychainReading: null as Promise<void> | null,
   clipboard: '' as string | Error, reading: null as Promise<void> | null, reads: 0,
   session: null as { accountId: string } | null, onSession: new Set<() => void>(), native: true,
 }));
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
     getItem: async (k: string) => {
+      if (k === KEY) { h.keyReads++; await h.diskReading; }
       if (k === h.failRead) throw new Error('read failed');
       return h.disk.get(k) ?? null;
     },
     setItem: async (k: string, v: string) => {
+      if (k === KEY) h.writes++;
       if (k === h.failWrite) throw new Error('write failed');
       h.disk.set(k, v);
     },
@@ -90,14 +93,13 @@ const signIn = (session: typeof h.session) => { h.session = session; for (const 
 /** Something slow on the device: pass `wait` to the fake, then call `done`. */
 const slow = () => { let done = () => {}; const wait = new Promise<void>((r) => { done = r; }); return { wait, done: () => done() }; };
 const settle = () => new Promise((r) => setTimeout(r, 0));
-const KEY = 'numa-shared/invite-offer/v1';
 const saved = () => h.disk.has(KEY);
 
 /** What the launch decided, read the way useInviteOffer reads it. */
 const visible = () => offer.inviteOfferVisible(store.getState(), !!h.session, offer.inviteOfferHandled());
 
 beforeEach(() => {
-  h.disk.clear(); h.keychain.clear(); h.keychainReads = 0; h.keychainSaving = null; h.keychainReading = null; h.reading = null; h.onSession.clear(); h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
+  h.disk.clear(); h.keychain.clear(); h.keychainReads = 0; h.keychainSaving = null; h.keychainReading = null; h.reading = null; h.onSession.clear(); h.diskReading = null; h.writes = 0; h.failRead = ''; h.failWrite = ''; h.clipboard = ''; h.reads = 0; h.session = null; h.native = true;
 });
 
 describe('when the offer shows', () => {
@@ -207,6 +209,63 @@ describe('when the offer shows', () => {
     expect(saved()).toBe(true);
   });
 
+  // Each is over before the slow answer comes, and must still count in this launch and the next.
+  const uses: [string, () => void][] = [
+    ['a saved household that is deleted', () => store.removeHousehold(store.getState().households[0].id)],
+    ['a sample opened and deleted', () => store.removeHousehold(store.loadSample())],
+    ['signing in and out', () => { signIn({ accountId: 'a' }); signIn(null); }],
+  ];
+  describe.each(['app storage', 'the Keychain'])('while %s is slow', (where) => {
+    test.each(uses)('%s ends the offer', async (name, use) => {
+      if (name.startsWith('a saved')) {
+        await launch();
+        store.loadSample();
+        await store.flushPersistence();
+        h.disk.delete(KEY);
+      }
+      const disk = slow(), keychain = slow();
+      if (where === 'app storage') h.diskReading = disk.wait;
+      h.keychainReading = keychain.wait;
+      h.keyReads = h.keychainReads = 0;
+      const launching = launch();
+      await vi.waitFor(() => expect(where === 'app storage' ? h.keyReads : h.keychainReads).toBeGreaterThan(0));
+      use();
+      disk.done();
+      await settle();
+      expect(saved()).toBe(true); // already safe if the app is stopped while the Keychain is slow
+      keychain.done();
+      await launching;
+      await store.flushPersistence();
+      expect(visible()).toBe(false);
+      h.diskReading = h.keychainReading = null;
+      await launch();
+      expect(visible()).toBe(false);
+    });
+  });
+
+  test('a launch with a household ends the offer even when the Keychain read fails', async () => {
+    await launch();
+    store.loadSample();
+    await store.flushPersistence();
+    h.disk.delete(KEY);
+    h.keychainReading = Promise.reject(new Error('keychain refused'));
+    await launch();
+    expect(saved()).toBe(true);
+  });
+
+  test('a launch that finds the offer answered writes nothing and stops watching', async () => {
+    await launch();
+    store.loadSample();
+    await store.flushPersistence();
+    h.writes = 0;
+    h.onSession.clear();
+    await launch();
+    store.loadSample();
+    signIn({ accountId: 'a' });
+    expect(h.writes).toBe(0);
+    expect(h.onSession.size).toBe(0);
+  });
+
   test('not in a build without the clipboard module, which keeps its offer for the next build', async () => {
     h.native = false;
     await launch();
@@ -294,7 +353,7 @@ describe('pasteInvite', () => {
     const first = offer.pasteInvite(open);
     await offer.pasteInvite(open);
     await settle();
-    expect(offer.inviteOfferBusy()).toBe(true); // the second tap didn't turn the button back on
+    expect(offer.inviteOfferBusy()).toBe('paste'); // the second tap didn't turn the button back on
     expect(h.reads).toBe(1);
     save.done();
     await first;
