@@ -16,7 +16,7 @@ import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import type { AgentAuth } from "./agentAccess";
-import { AGENT_INSTRUCTIONS, AgentInputError, agentTools, runTool, type AgentIo } from "./lib/agentTools";
+import { AGENT_INSTRUCTIONS, READ_ONLY_INSTRUCTIONS, AgentInputError, agentTools, runTool, type AgentIo } from "./lib/agentTools";
 import { sha256Hex } from "./lib/hash";
 import { OAUTH_SCOPE, isLoopbackHost, ownResources, requestOrigin, resourceMetadataURL } from "./lib/oauth";
 
@@ -244,7 +244,9 @@ export const mcp = httpAction(async (ctx, request) => {
     return { version };
   };
 
-  const toolList = () => agentTools.map((t) => ({
+  const available = auth.readOnly ? agentTools.filter((tool) => tool.writes === undefined) : agentTools;
+  const instructions = auth.readOnly ? READ_ONLY_INSTRUCTIONS : AGENT_INSTRUCTIONS;
+  const toolList = () => available.map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
@@ -285,7 +287,7 @@ export const mcp = httpAction(async (ctx, request) => {
             protocolVersion: LEGACY_VERSIONS.includes(asked) ? asked : LEGACY_VERSIONS[0],
             capabilities: { tools: { listChanged: false } },
             serverInfo: SERVER_INFO,
-            instructions: AGENT_INSTRUCTIONS,
+            instructions,
           }),
         };
       }
@@ -294,17 +296,16 @@ export const mcp = httpAction(async (ctx, request) => {
           reply: done({
             supportedVersions: SUPPORTED_VERSIONS,
             capabilities: { tools: {} },
-            instructions: AGENT_INSTRUCTIONS,
-            ttlMs: 3_600_000,
-            cacheScope: "public",
+            instructions,
+            ttlMs: 0,
           }),
         };
       case "ping": return { reply: done({}) };
       case "tools/list":
-        return { reply: done(modern ? { tools: toolList(), ttlMs: 3_600_000, cacheScope: "public" } : { tools: toolList() }) };
+        return { reply: done(modern ? { tools: toolList(), ttlMs: 0 } : { tools: toolList() }) };
       case "tools/call": {
         const name = String(m.params?.name ?? "");
-        const tool = agentTools.find((t) => t.name === name);
+        const tool = available.find((t) => t.name === name);
         if (!tool) return { reply: rpcError(m.id, -32602, `Unknown tool ${name}. Use tools/list for the tools Numa Shared offers.`) };
         const rawArgs = m.params?.arguments;
         if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {

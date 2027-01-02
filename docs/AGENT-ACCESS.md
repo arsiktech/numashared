@@ -1,8 +1,8 @@
 # Agent access (MCP)
 
 A person can let an AI agent (Claude Code, Codex, Cursor, Hermes, Claude, ChatGPT, any MCP
-client) act as them in their households. Reading is always allowed. Three switches per
-connection decide what else the agent may do:
+client) act as them in their households. Reading is always allowed. For a standard connection, three
+switches decide what else the agent may do:
 
 | Switch (Settings, AI agents) | Tools |
 | --- | --- |
@@ -19,6 +19,12 @@ no tool for these and no other path: the write mutation's validator admits only 
 above (`convex/agentWrites.test.ts` checks the list).
 
 ## How a person connects an agent
+
+**Read-only access** is fixed when you connect. Choose **Copy read-only prompt** in
+Settings, AI agents, or **Connect read-only** on the consent page. Both cover all current
+and future households. Only the four read tools are listed or accepted. To allow changes,
+disconnect and make a new standard connection. Turning all three switches off on a standard
+connection is different: you can turn them back on later.
 
 ### Copy setup prompt (any agent that takes MCP)
 
@@ -63,9 +69,8 @@ Claude and ChatGPT can't add a connector from a prompt, so they sign in instead:
 2. The agent opens the **Connect to Numa Shared** page (`/connect` in the web app). The page
    names the agent, the households it can read and the address it returns to. It warns when
    that address is on the person's own computer.
-3. The signed-in person chooses **Connect** or **Don’t connect**. Connecting covers all their
-   households and turns the three switches on (the page says so), whatever scope the agent asked
-   for. The browser goes back to the agent.
+3. **Connect with full access** turns all three switches on. **Connect read-only** grants
+   only reads. **Don’t connect** declines. The browser goes back to the agent.
 
 Each approval is its own connection, with its own tokens and its own **Disconnect**, even for
 the same agent. Approving Claude on a second computer never changes what the first one may
@@ -93,16 +98,12 @@ The code is in `convex/agentOAuth.ts` and `convex/lib/oauth.ts`.
 | Tokens | `POST /oauth/token`: `authorization_code` and `refresh_token` grants |
 | Revocation | `POST /oauth/revoke` (RFC 7009). Revoking a refresh token closes the connection. |
 
-- **Scopes**: `shared:read` and `shared:write`. Every approval is granted both, whatever the
-  client asked for (a request for `shared:read` alone included), and the token response's
-  `scope` says so (RFC 6749 section 3.3). Every new connection starts with every switch on. The
-  switches, not the token's scope, decide each call, so the person can turn writes off or on for
-  any connection. Tokens and refreshes keep the scope they were granted, so a connection made
-  before writes existed keeps `shared:read` and stays read-only until the person switches one
-  on. After that, its tokens still say `shared:read` but can write what the switches allow: the
-  stored scope records what the agent was granted at approval, not what it may do now. `/mcp`
-  does not check the token's scope; only the person can turn a switch on, so this is not an
-  escalation. An approval covers all the person's households.
+- **Scopes**: Full access grants `shared:read shared:write`, even for clients requesting only
+  `shared:read`. Choose **Connect read-only** to grant only `shared:read`. The code, access
+  token and refresh preserve the approved scope. The server records `readOnly: true` on the
+  connection at creation and enforces it independently of the switches. Old clients cannot
+  turn writes on for a locked connection. Older connections without that flag retain their
+  switch behavior, including legacy tokens whose scope alone does not prove read-only access.
 - **Resource indicators** (RFC 8707): tokens are bound to `<origin>/mcp`. The server accepts
   only its own addresses: the site URL and each origin in `NUMA_SHARED_WEB_ORIGINS`.
 - **First call**: `/mcp` without a valid token answers `401` with
