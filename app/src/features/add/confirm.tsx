@@ -30,7 +30,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const { close, escape } = useSheet();
+  const { close, escape, canAct } = useSheet();
   const [reason, setReason] = useState<string | null>(null);
   const [other, setOther] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +39,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
 
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    if (!canAct()) return;
     if (!ready || busy) { if (!ready) haptic.warn(); return; }
     setBusy(true);
     const err = await onConfirm(finalReason);

@@ -30,7 +30,7 @@ vi.mock('react-native', () => ({ View: 'View', TextInput: 'Input', Pressable: 'P
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }));
 vi.mock('@/ui/theme', () => ({ useTheme: () => ({ c: {}, tone: () => ({}), fontScale: 1, height: 844, width: 390 }) }));
 vi.mock('@/ui/tokens', () => ({ isWeb: true, fonts: {}, alpha: vi.fn() }));
-vi.mock('@/ui/sheet', () => ({ Sheet: 'Sheet', SheetScrollView: 'Scroll', useSheet: () => ({ close: ui.close }), saveGuard: () => ({ current: false }) }));
+vi.mock('@/ui/sheet', () => ({ Sheet: 'Sheet', SheetScrollView: 'Scroll', useSheet: () => ({ close: ui.close, canAct: () => true }), saveGuard: () => ({ current: false }) }));
 vi.mock('@/ui/icons', () => ({ CategoryIcon: 'Icon' }));
 vi.mock('@/ui/primitives', () => ({ Avatar: 'Avatar', CTA: 'CTA', Press: 'Press', T: 'Text', TChip: 'Chip', haptic: { warn: vi.fn(), tick: vi.fn(), medium: vi.fn() } }));
 

@@ -227,7 +227,7 @@ function Bubble({ h, r, hide, desk, selected, onSelect }: { h: Household; r: Led
       <Avatar initials={initials(h, e.payerId)} tone={t} size={26} />
       <View style={{ flexShrink: 1, minWidth: 0 }}>
         <Ring on={selected} radius={22}>
-          <Press noScale onPress={() => onSelect(r.id)} accessibilityLabel={`${label}. Open details`} accessibilityState={{ selected }}
+          <Press sheetReturn="opener" noScale onPress={() => onSelect(r.id)} accessibilityLabel={`${label}. Open details`} accessibilityState={{ selected }}
             style={{ minWidth: 190, maxWidth: '100%', backgroundColor: t.band, borderRadius: 22, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 8,
               borderBottomLeftRadius: mine ? 22 : 6, borderBottomRightRadius: mine ? 6 : 22, opacity: r.voided ? 0.72 : 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -263,7 +263,7 @@ function RepayCard({ h, r, hide, selected, onSelect }: { h: Household; r: Ledger
   return (
     <View style={{ alignSelf: 'center', maxWidth: '92%' }}>
       <Ring on={selected} radius={20} gap={2}>
-        <Press noScale onPress={() => onSelect(r.id)} accessibilityLabel={`Repayment: ${title}. ${meta}. ${foot}. Open details`} accessibilityState={{ selected }}
+        <Press sheetReturn="opener" noScale onPress={() => onSelect(r.id)} accessibilityLabel={`Repayment: ${title}. ${meta}. ${foot}. Open details`} accessibilityState={{ selected }}
           style={{ backgroundColor: c.ink, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center', opacity: r.voided ? 0.6 : 1 }}>
           <T style={[{ fontFamily: fonts.bold, fontSize: 15, color: c.bg, textAlign: 'center' }, strike]}>{title}</T>
           {meta ? <T style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: c.bg, marginTop: 3, textAlign: 'center' }}>{meta}</T> : null}
@@ -279,7 +279,7 @@ function SystemLine({ text, onPress, selected }: { text: string; onPress: () => 
   return (
     <View style={{ alignSelf: 'center', maxWidth: '94%' }}>
       <Ring on={!!selected} radius={14}>
-        <Press noScale onPress={onPress} accessibilityLabel={`${text}. Open details`} accessibilityState={selected ? { selected } : undefined}
+        <Press sheetReturn="opener" noScale onPress={onPress} accessibilityLabel={`${text}. Open details`} accessibilityState={selected ? { selected } : undefined}
           style={{ minHeight: 34, justifyContent: 'center', backgroundColor: c.chip, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 7 }}>
           <T style={{ fontFamily: fonts.semibold, fontSize: 13, color: c.ink2, textAlign: 'center' }}>{text}</T>
         </Press>
@@ -310,7 +310,7 @@ function Compose({ desk, bottom }: { desk: boolean; bottom: number }) {
   return (
     <View style={{ borderTopWidth: 1, borderTopColor: c.hair, backgroundColor: c.dark ? c.bg : alpha(c.bg, 0.95), paddingTop: 10, paddingHorizontal: 12, paddingBottom: bottom }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%', maxWidth: desk ? 720 : undefined, alignSelf: 'center' }}>
-        <Press noScale accessibilityLabel="Add an expense" onPress={() => openSheet({ type: 'add' })}
+        <Press sheetReturn="opener" noScale accessibilityLabel="Add an expense" onPress={() => openSheet({ type: 'add' })}
           style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: c.card, borderWidth: 1, borderColor: c.hair, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
           <T style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 16, color: c.ink2 }} numberOfLines={1}>Add an expense…</T>
           {desk ? (

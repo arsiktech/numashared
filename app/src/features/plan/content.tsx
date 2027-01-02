@@ -49,8 +49,8 @@ export function PlanContent() {
   // Two groups: one CTA. You owe: record paying them. They owe you: record their repayment.
   const cta = !many && !square && other ? (
     bal < 0
-      ? <CTA label="Record a repayment" onPress={() => record({ fromGroupId: mine.id, toGroupId: other.id, amount: -bal })} />
-      : <CTA variant="second" label={`${nameOf(h, other)} paid you back`} onPress={() => record({ fromGroupId: other.id, toGroupId: mine.id, amount: bal })} />
+      ? <CTA sheetReturn="opener" label="Record a repayment" onPress={() => record({ fromGroupId: mine.id, toGroupId: other.id, amount: -bal })} />
+      : <CTA sheetReturn="opener" variant="second" label={`${nameOf(h, other)} paid you back`} onPress={() => record({ fromGroupId: other.id, toGroupId: mine.id, amount: bal })} />
   ) : null;
 
   return (
@@ -176,7 +176,7 @@ function Move({ h, t, mine, hide, onRecord }: { h: Household; t: Transfer; mine:
         <T style={{ fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.8, marginTop: 2, fontVariant: ['tabular-nums'] }}>{money(h, t.amount, hide)}</T>
       </View>
       {yours ? (
-        <Pill label="Record it" accessibilityLabel={`Record ${nameOf(h, from)} paying ${nameOf(h, to)} ${money(h, t.amount, hide)}`} onPress={onRecord} />
+        <Pill sheetReturn="opener" label="Record it" accessibilityLabel={`Record ${nameOf(h, from)} paying ${nameOf(h, to)} ${money(h, t.amount, hide)}`} onPress={onRecord} />
       ) : (
         <T style={{ fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 17, color: c.ink2, textAlign: 'right', maxWidth: 130 }}>
           {nameOf(h, from)} or {nameOf(h, to)}{'\n'}record this one
@@ -216,7 +216,7 @@ function WhyTable({ h, lines, hide }: { h: Household; lines: ExplainLine[]; hide
         const date = l.date ? dayMonth(isoDay(l.date)) : '';
         const change = l.voided ? 'no effect' : num(l.change, 'always');
         return (
-          <Press key={l.recordId} noScale onPress={() => openSheet({ type: 'detail', recordId: l.recordId })}
+          <Press sheetReturn="opener" key={l.recordId} noScale onPress={() => openSheet({ type: 'detail', recordId: l.recordId })}
             accessibilityLabel={`${date}, ${l.label}, ${l.detail}, ${l.voided ? 'no effect' : `change ${change}`}, balance ${num(l.running, 'auto')}. Open details`}
             style={{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: c.hair }}>
             <T style={{ width: cols.date, fontFamily: fonts.medium, fontSize: 13.5, color: c.ink2 }}>{date}</T>

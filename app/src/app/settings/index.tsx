@@ -8,6 +8,7 @@ import { currencyLocked, getState, hasFinancialHistory, leaveHousehold, renameHo
 import { openSheet, showToast } from '@/store/ui';
 import { Apple, Bell, Check, CloudOff, Download, Eye, House, Lock, Moon, Pencil, People, Share as ShareIcon, VoidX } from '@/ui/icons';
 import { Press, T, Toggle } from '@/ui/primitives';
+import { useInlineCancel } from '@/ui/sheet-focus';
 import { useTheme } from '@/ui/theme';
 import { fonts, isAndroid, isWeb, thisDevice } from '@/ui/tokens';
 import { useHousehold } from '@/features/hooks';
@@ -230,7 +231,7 @@ function AccountGroup() {
         </View>
       ) : null}
       {session ? (
-        <SRow label="Sign out" icon={<View />} chevron={false} onPress={() => openSheet({ type: 'signout' })} />
+        <SRow sheetReturn="opener" label="Sign out" icon={<View />} chevron={false} onPress={() => openSheet({ type: 'signout' })} />
       ) : null}
       {session ? (
         <SRow label="Delete account" sub="Deletes your account and its shared households here" icon={<View />}
@@ -254,6 +255,7 @@ function LeaveRow({ last }: { last?: boolean }) {
   const { c } = useTheme();
   const router = useRouter();
   const [confirm, setConfirm] = useState(false);
+  const { row, cancel } = useInlineCancel(confirm, () => setConfirm(false));
   const [busy, setBusy] = useState(false);
   if (!h) return null;
   const shared = !!h.sync && !h.sync.setup;
@@ -285,18 +287,18 @@ function LeaveRow({ last }: { last?: boolean }) {
     router.replace(getState().households.length ? '/home' : '/welcome');
   };
   return (
-    <View>
+    <View ref={row}>
       <SRow label={label} danger chevron={false} icon={<VoidX size={22} color={c.bad} />} last={last && !confirm}
         sub={confirm ? undefined : sub} onPress={() => setConfirm(!confirm)} a11y={label} />
       {confirm ? (
         <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
           <T style={{ fontSize: 14.5, lineHeight: 20, color: c.ink }}>{question}</T>
           <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-            <Press onPress={busy ? undefined : go} accessibilityLabel={`Yes, ${label.toLowerCase()}`}
+            <Press sheetReturn="skip" onPress={busy ? undefined : go} accessibilityLabel={`Yes, ${label.toLowerCase()}`}
               style={{ minHeight: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: c.bad, justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
               <T style={{ fontFamily: fonts.semibold, fontSize: 16, color: c.dark ? c.bg : '#FFFFFF' }}>{busy ? 'One moment…' : mode === 'leave' ? 'Leave' : 'Delete'}</T>
             </Press>
-            <Press onPress={() => setConfirm(false)} accessibilityLabel="Cancel"
+            <Press sheetReturn="fallback" onPress={cancel} accessibilityLabel="Cancel"
               style={{ minHeight: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: c.chip, justifyContent: 'center' }}>
               <T style={{ fontFamily: fonts.semibold, fontSize: 16 }}>Cancel</T>
             </Press>
