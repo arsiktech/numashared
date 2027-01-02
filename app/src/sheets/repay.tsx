@@ -56,7 +56,7 @@ function RepayFor({ h, spec, onClosed }: { h: Household } & SheetProps<'repay'>)
   const from = h.groups.find((g) => g.id === groups.from) ?? h.groups[0];
   const t = tone(from);
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} background={t.band} washTo={t.band} label="Record a repayment">
+    <Sheet spec={spec} onClosed={onClosed} background={t.band} washTo={t.band} label="Record a repayment">
       <RepayBody h={h} spec={spec} groups={groups} setGroups={setGroups} t={t} />
     </Sheet>
   );
@@ -72,7 +72,7 @@ function RepayBody({ h, spec, groups, setGroups, t }: {
   h: Household; spec: Spec; groups: { from: ID; to: ID }; setGroups: (g: { from: ID; to: ID }) => void; t: GroupTone;
 }) {
   const { c, tone, height: screenH, width: screenW } = useTheme();
-  const { close } = useSheet();
+  const { close, canAct } = useSheet();
   const isTop = useUI((u) => u.sheets[u.sheets.length - 1]?.key === spec.key);
   const cur = h.currency;
   // How it was paid reaches other people only once every member can read it (sync/contract.ts).
@@ -132,7 +132,7 @@ function RepayBody({ h, spec, groups, setGroups, t }: {
   };
 
   const save = async () => {
-    if (saving.current) return;
+    if (!canAct() || saving.current) return;
     if (!canSave) { haptic.warn(); return; }
     saving.current = true;
     try {
@@ -157,9 +157,10 @@ function RepayBody({ h, spec, groups, setGroups, t }: {
 
   // ---------- wording ----------
 
-  let headText = 'Numa Shared only records it.';
-  if (owed > 0 && amount > 0 && amount < owed) headText = `Part of ${money(owed)}. Numa Shared only records it.`;
-  else if (owed > 0 && amount > owed) headText = `More than the ${money(owed)} owed. Numa Shared only records it.`;
+  const notice = 'Record only. No money moves here.';
+  let headText = notice;
+  if (owed > 0 && amount > 0 && amount < owed) headText = `Part of ${money(owed)}. ${notice}`;
+  else if (owed > 0 && amount > owed) headText = `More than the ${money(owed)} owed. ${notice}`;
 
   let line: Line = { lead: '', strong: '' };
   let afterLeft = 'After this';

@@ -16,7 +16,8 @@ type Row = { key: number; name: string };
 
 export default function NewHousehold() {
   const router = useRouter();
-  const { c } = useTheme();
+  const { c, layout } = useTheme();
+  const currencyButton = useRef<View>(null);
   // Empty, with "Our place" as the placeholder and the fallback, so typing never adds to it.
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState('EUR');
@@ -58,26 +59,31 @@ export default function NewHousehold() {
 
   return (
     <Screen header={<ScreenHeader title="New household" />}
-      footer={<CTA label="Create household" accessibilityLabel={`Create household ${title}`} onPress={create} />}>
+      footer={<CTA label={`Create household · ${currency}`} accessibilityLabel={`Create household ${title}, ${currencyLabel(currency)}`} onPress={create} />}>
       <Label nativeID="nh-name" style={{ marginTop: 22 }}>Name</Label>
       <Field value={name} onChangeText={setName} accessibilityLabel="Household name"
+        autoFocus={isWeb && layout === 'desk'} onSubmitEditing={() => currencyButton.current?.focus()}
         placeholder={DEFAULT_HOUSEHOLD_NAME} returnKeyType="next" autoCapitalize="words" maxLength={40} />
 
       <Label>Currency</Label>
-      <Select label="Currency" value={currency} onChange={setCurrency}
+      <Select buttonRef={currencyButton} label="Currency" value={currency} onChange={setCurrency}
         options={CURRENCIES.map((x) => ({ value: x.code, label: currencyLabel(x.code) }))} />
-      <Caption>Fixed once the first expense is added.</Caption>
+      <Caption>Check the currency. It’s fixed once you record money or share the household.</Caption>
 
       <Label>Who lives here?</Label>
       <ListCard>
         <PersonRow initial="Y" value={youName} onChange={(v) => { setYouName(v); setProblem(''); }} inputRef={(r) => { youInput.current = r; }}
+          onSubmit={() => others.length ? inputs.current.get(others[0].key)?.focus() : add()}
           placeholder="Your name" suffix="(you)" label="Your name" />
         {others.map((o, i) => (
           <PersonRow key={o.key} inputRef={(r) => { inputs.current.set(o.key, r); }}
             initial={(o.name.trim() || '?').slice(0, 1).toUpperCase()} value={o.name}
             onChange={(v) => { setProblem(''); setOthers((all) => all.map((x) => (x.key === o.key ? { ...x, name: v } : x))); }}
             placeholder={i === 0 ? 'Someone you live with' : 'Name'} label={`Person ${i + 2} name`}
-            onSubmit={() => (i === others.length - 1 && o.name.trim() ? add() : undefined)}
+            onSubmit={() => {
+              if (i + 1 < others.length) inputs.current.get(others[i + 1].key)?.focus();
+              else if (o.name.trim()) add();
+            }}
             onRemove={() => setOthers((all) => all.filter((x) => x.key !== o.key))} />
         ))}
         {!full ? <AddRow onPress={add} /> : null}

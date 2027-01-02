@@ -285,7 +285,8 @@ function RepayBody({ h, r, ledger, hide, panel }: { h: Household; r: LedgerRecor
             <T style={{ fontSize: 14, fontFamily: fonts.bold }}>{money(h, p.left)} still owed</T>
           </View>
           <View style={{ height: 10, borderRadius: 5, backgroundColor: c.chip2, overflow: 'hidden' }}
-            accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: pct }}>
+            accessibilityRole="progressbar" accessibilityLabel="Repaid" accessibilityValue={{ min: 0, max: 100, now: pct }}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
             <View style={{ width: `${pct}%`, height: '100%', borderRadius: 5, backgroundColor: tone(from).band }} />
           </View>
         </View>

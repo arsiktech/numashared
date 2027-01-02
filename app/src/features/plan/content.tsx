@@ -50,7 +50,7 @@ export function PlanContent() {
   const cta = !many && !square && other ? (
     bal < 0
       ? <CTA label="Record a repayment" onPress={() => record({ fromGroupId: mine.id, toGroupId: other.id, amount: -bal })} />
-      : <CTA variant="second" label={`${nameOf(h, other)} paid you back`} onPress={() => record({ fromGroupId: other.id, toGroupId: mine.id, amount: bal })} />
+      : <CTA variant="second" label={`Record repayment from ${nameOf(h, other)}`} onPress={() => record({ fromGroupId: other.id, toGroupId: mine.id, amount: bal })} />
   ) : null;
 
   return (
@@ -94,7 +94,7 @@ export function PlanContent() {
           <View>
             {many || square ? <Section>Every line that moved your balance</Section> : null}
             <WhyTable h={h} lines={lines} hide={hide} />
-            <T style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: c.ink2, marginTop: 14 }}>Tap any line to see who added it and every change.</T>
+            <T style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: c.ink2, marginTop: 14 }}>Choose a line to see who added it and what changed.</T>
           </View>
         ) : null}
       </SheetScrollView>
@@ -176,7 +176,7 @@ function Move({ h, t, mine, hide, onRecord }: { h: Household; t: Transfer; mine:
         <T style={{ fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.8, marginTop: 2, fontVariant: ['tabular-nums'] }}>{money(h, t.amount, hide)}</T>
       </View>
       {yours ? (
-        <Pill label="Record it" accessibilityLabel={`Record ${nameOf(h, from)} paying ${nameOf(h, to)} ${money(h, t.amount, hide)}`} onPress={onRecord} />
+        <Pill label="Record" accessibilityLabel={`Record ${money(h, t.amount, hide)} from ${nameOf(h, from)} to ${nameOf(h, to)}`} onPress={onRecord} />
       ) : (
         <T style={{ fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 17, color: c.ink2, textAlign: 'right', maxWidth: 130 }}>
           {nameOf(h, from)} or {nameOf(h, to)}{'\n'}record this one

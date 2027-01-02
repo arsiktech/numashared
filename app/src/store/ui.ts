@@ -28,6 +28,9 @@ export function useUI<T>(sel: (u: UI) => T): T {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => sel(ui), () => sel(ui));
 }
 
+// Back and replacement can remove a sheet before React detaches its handlers.
+export const isTopSheet = (key: number) => ui.sheets.at(-1)?.key === key;
+
 // On the web, the browser's Back button closes an Add or Repay sheet instead of leaving the screen
 // and the draft behind. Opening one adds a history entry for the same address; Back takes it off.
 const web = typeof window !== 'undefined' && typeof window.history?.pushState === 'function' && typeof document !== 'undefined';

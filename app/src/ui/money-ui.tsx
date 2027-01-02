@@ -1,12 +1,13 @@
 // Money-specific components: the big amount, the keypad, the split bar and the underlined word.
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { PanResponder, Pressable, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { formatMoney, splitDisplay } from '@/core';
 import type { Cents, ID } from '@/core/types';
 import { Backspace, ChevDown, ChevUp } from './icons';
 import { haptic, Press, T } from './primitives';
 import { useTheme } from './theme';
-import { alpha, fonts, orb, type GroupTone } from './tokens';
+import { adjustShare } from './slider';
+import { alpha, fonts, isWeb, orb, type GroupTone } from './tokens';
 import { TEXT_CAP } from './textScale';
 
 /** "€52.80" with ghosted decimals and an optional caret, as in the Add sheet. */
@@ -122,10 +123,12 @@ export function SplitBar({ segments, currency, onShares, onToggle, onExact, focu
   const cards = segments.map((sg, i) => {
     const focused = focusId === sg.groupId;
     const value = sg.out ? 'out' : formatMoney(sg.share, currency);
-    const instruction = focusId ? (focused ? 'Editing share' : 'Tap to edit share') : 'Tap to leave out, hold to type exactly';
+    const instruction = focusId ? (focused ? 'Editing share' : 'Select to edit share') : total > 0 && active.length > 1
+      ? 'Select to leave out. Hold or use Edit shares for exact amounts.' : 'Select to leave out';
     return (
       <Press key={sg.groupId} noScale onPress={() => onToggle?.(sg.groupId)} onLongPress={() => onExact?.(sg.groupId)}
         disabled={!!focusId && sg.out}
+        accessibilityState={{ selected: focusId ? focused : !sg.out }}
         accessibilityLabel={sg.out ? `${sg.name}, left out${focusId ? '' : '. Tap to add back'}` : `${sg.name}, ${value}. ${instruction}`}
         style={[grid ? { flexBasis: columns === 3 ? '30%' : columns === 2 ? '47%' : '100%', flexGrow: 1 }
           : { width: widths[i] || undefined, flexGrow: width ? 0 : 1 },
@@ -147,6 +150,8 @@ export function SplitBar({ segments, currency, onShares, onToggle, onExact, focu
       {showKnobs && onShares && width > 0 && total > 0
         ? knobs.map((k) => (
           <Knob key={`${k.a.groupId}-${k.b.groupId}`} left={k.left} height={stripHeight} pxPerCent={spare / total}
+            label={`Adjust ${k.a.name}’s share against ${k.b.name}`}
+            value={`${k.a.name} ${formatMoney(k.a.share, currency)}, ${k.b.name} ${formatMoney(k.b.share, currency)}`}
             pair={[k.a.share, k.b.share]} onMove={(aShare) => {
               const sum = k.a.share + k.b.share;
               const nextA = Math.max(0, Math.min(sum, aShare));
@@ -170,7 +175,9 @@ export function SplitBar({ segments, currency, onShares, onToggle, onExact, focu
   );
 }
 
-function Knob({ left, height, pxPerCent, pair, onMove }: { left: number; height: number; pxPerCent: number; pair: [Cents, Cents]; onMove: (aShare: Cents) => void }) {
+function Knob({ label, value, left, height, pxPerCent, pair, onMove }: {
+  label: string; value: string; left: number; height: number; pxPerCent: number; pair: [Cents, Cents]; onMove: (aShare: Cents) => void;
+}) {
   const { c } = useTheme();
   const start = useRef(pair[0]);
   const lastTick = useRef(false);
@@ -194,10 +201,13 @@ function Knob({ left, height, pxPerCent, pair, onMove }: { left: number; height:
   const pxRef = useRef(pxPerCent); pxRef.current = pxPerCent;
   const onMoveRef = useRef(onMove); onMoveRef.current = onMove;
   return (
-    <View {...responder.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Split handle"
+    <View {...responder.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={label}
+      aria-valuemin={0} aria-valuemax={pair[0] + pair[1]} aria-valuenow={pair[0]} aria-valuetext={value}
+      {...(isWeb ? { tabIndex: 0 as const, onKeyDown: (e: KeyboardEvent) => adjustShare(e, pair[0], pair[0] + pair[1], onMove) } : {})}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => onMove(pair[0] + (e.nativeEvent.actionName === 'increment' ? 100 : -100))}
-      style={{ position: 'absolute', left: left - 22, top: -6, width: 44, height: height + 12, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ position: 'absolute', left: left - 22, top: -6, width: 44, height: height + 12,
+        outlineOffset: isWeb ? -14 : undefined, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 6, height: height - 10, borderRadius: 3, backgroundColor: c.ink, borderWidth: 0, shadowColor: c.bg, shadowOpacity: 1, shadowRadius: 0, shadowOffset: { width: 0, height: 0 } }} />
     </View>
   );

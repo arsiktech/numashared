@@ -54,7 +54,7 @@ export function Bands({ h, balances, hide, compact, tail }: { h: Household; bala
       ? `${partners.length ? 'Your group is' : 'You’re'} square. See the balance`
       : `${nameOf(h, mine)} ${bal < 0 ? 'owe' : 'get back'} ${money(h, Math.abs(bal), hide)}. See why`;
   const ticket = (
-    <Press accessibilityLabel={ticketLabel}
+    <Press accessibilityLabel={ticketLabel} {...(isWeb ? { dataSet: { 'sheet-return': 'true' } } : {})}
       onPress={() => openSheet({ type: 'plan' })}
       style={[{ minHeight: 78, paddingHorizontal: 20, borderRadius: 39, backgroundColor: c.dark ? c.card : c.bg,
         flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -157,7 +157,8 @@ function TwoGroupBand({ h, g, balances, nameSize, square, large }: { h: Househol
         ))}
       </View>
       {!square ? (
-        <Pill style={{ marginTop: 18 }} label={bal < 0 ? `${mine.memberIds.length > 1 ? 'We' : 'I'} paid ${nameOf(h, g)}` : `${nameOf(h, g)} paid ${mine.memberIds.length > 1 ? 'us' : 'me'}`}
+        <Pill style={{ marginTop: 18, maxWidth: '100%' }} textStyle={{ flexShrink: 1 }}
+          label={`Record repayment ${bal < 0 ? 'to' : 'from'} ${nameOf(h, g)}`}
           onPress={() => openSheet({ type: 'repay', fromGroupId: bal < 0 ? mine.id : g.id, toGroupId: bal < 0 ? g.id : mine.id, amount: Math.abs(bal) })} />
       ) : null}
     </View>
@@ -170,8 +171,9 @@ function CompactBand({ h, g, hide, first, last, balances, transfers, mine }: {
 }) {
   const { tone, c } = useTheme();
   const t = tone(g);
-  const owesMe = transfers.find((x) => x.fromGroupId === g.id && x.toGroupId === mine.id);
-  const iOwe = transfers.find((x) => x.fromGroupId === mine.id && x.toGroupId === g.id);
+  const transfer = transfers.find((x) =>
+    (x.fromGroupId === g.id && x.toGroupId === mine.id) || (x.fromGroupId === mine.id && x.toGroupId === g.id));
+  const action = transfer ? `Record ${money(h, transfer.amount, hide)}` : '';
   const own = balances[g.id] ?? 0;
   const single = g.memberIds.length === 1;
   const overall = standingWords(h, own, single, hide);
@@ -182,15 +184,15 @@ function CompactBand({ h, g, hide, first, last, balances, transfers, mine }: {
           <GroupTitle text={nameOf(h, g)} size={48} color={t.ink} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
             <Dot color={g.memberIds.every((id) => h.people.find((p) => p.id === id)?.joined) ? c.good : alpha('#000000', 0.3)} />
-            <T style={{ fontFamily: fonts.semibold, fontSize: 14, color: t.ink, opacity: 0.85 }}>{overall}</T>
+            <T style={{ fontFamily: fonts.semibold, fontSize: 14, color: t.ink, opacity: 0.85, flexShrink: 1 }}>{overall}</T>
           </View>
         </View>
-        {iOwe ? (
-          <Pill small label={`You paid ${money(h, iOwe.amount, hide)}`} accessibilityLabel={`Record paying ${nameOf(h, g)} ${money(h, iOwe.amount, hide)}`}
-            onPress={() => openSheet({ type: 'repay', fromGroupId: mine.id, toGroupId: g.id, amount: iOwe.amount })} />
-        ) : owesMe ? (
-          <Pill small label={`${nameOf(h, g)} paid you`} accessibilityLabel={`Record ${nameOf(h, g)} paying you ${money(h, owesMe.amount, hide)}`}
-            onPress={() => openSheet({ type: 'repay', fromGroupId: g.id, toGroupId: mine.id, amount: owesMe.amount })} />
+        {transfer ? (
+          <Pill style={{ maxWidth: '55%', paddingHorizontal: 12 }} textStyle={{ flexShrink: 1, textAlign: 'center', fontSize: 15 }}
+            icon={transfer.fromGroupId === mine.id ? <ArrowDown size={16} color={c.bg} /> : <ArrowUp size={16} color={c.bg} />}
+            label={action}
+            accessibilityLabel={`${action} from ${nameOf(h, transfer.fromGroupId)} to ${nameOf(h, transfer.toGroupId)}`}
+            onPress={() => openSheet({ type: 'repay', ...transfer })} />
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 44 }}>
             <Check size={18} color={t.ink} />

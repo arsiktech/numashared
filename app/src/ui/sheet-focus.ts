@@ -1,5 +1,7 @@
 // The outer dialog survives the animated panel replacement on web.
 const sheets: HTMLElement[] = [];
+// Keep the original page and opener even if a replacement mounts before the old sheet unmounts.
+let page: { root: HTMLElement | null; opener: HTMLElement | null } | undefined;
 export const ownsSheetFocus = (root: HTMLElement) => sheets.at(-1) === root;
 const coveredSheets = new Map<HTMLElement, { inert: boolean; hidden: string | null }>();
 
@@ -12,14 +14,23 @@ function restoreSheetAccess(root: HTMLElement) {
   coveredSheets.delete(root);
 }
 
+function cover(root: HTMLElement) {
+  if (coveredSheets.has(root)) return;
+  coveredSheets.set(root, { inert: root.inert, hidden: root.getAttribute('aria-hidden') });
+  root.inert = true;
+  root.setAttribute('aria-hidden', 'true');
+}
+
 function updateSheetAccess() {
+  // Hide the page only after focus has moved into the dialog. Reveal it
+  // before returning focus, including when a second sheet replaced the first.
+  if (page?.root) {
+    if (sheets.length) cover(page.root);
+    else restoreSheetAccess(page.root);
+  }
   for (const root of sheets) {
     if (ownsSheetFocus(root)) restoreSheetAccess(root);
-    else if (!coveredSheets.has(root)) {
-      coveredSheets.set(root, { inert: root.inert, hidden: root.getAttribute('aria-hidden') });
-      root.inert = true;
-      root.setAttribute('aria-hidden', 'true');
-    }
+    else cover(root);
   }
 }
 
@@ -33,11 +44,13 @@ export function escapeSheet(e: Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 
 
 /** RN Web TextInput stops bubbling before calling onKeyPress. */
 export function forwardSheetInputKey(e: {
-  nativeEvent: { key: string; isComposing?: boolean };
+  nativeEvent: { key: string; isComposing?: boolean; repeat?: boolean };
   isDefaultPrevented: () => boolean;
   preventDefault: () => void;
   stopPropagation: () => void;
 }, close: () => void) {
+  // RN Web checks preventDefault before calling onSubmitEditing.
+  if (e.nativeEvent.key === 'Enter' && e.nativeEvent.repeat) { e.preventDefault(); return; }
   escapeSheet({
     key: e.nativeEvent.key,
     defaultPrevented: e.isDefaultPrevented(),
@@ -57,6 +70,10 @@ function tabStops(root: HTMLElement): HTMLElement[] {
 /** Keep focus in the foreground sheet and restore its exact connected opener. */
 export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): () => void {
   const doc = root.ownerDocument;
+  // A replaced sheet's button is gone. Its cleanup has already focused
+  // the original page control, which is the return target for the new sheet.
+  if (opener && !opener.isConnected) opener = doc.activeElement as HTMLElement | null;
+  if (!sheets.length) page = { root: doc.getElementById('numa-main'), opener };
   let last = root;
   sheets.push(root);
   const focusInside = () => {
@@ -105,6 +122,14 @@ export function takeSheetFocus(root: HTMLElement, opener: HTMLElement | null): (
     updateSheetAccess();
     if (!wasTop) return;
     const parent = sheets.at(-1);
+    if (!parent) {
+      opener = page?.opener ?? null;
+      // Recording the final repayment removes its button. Return to the updated balance.
+      if (page?.root && (!opener?.isConnected || opener === doc.body)) {
+        opener = tabStops(page.root).find((el) => el.getAttribute('data-sheet-return') === 'true') ?? null;
+      }
+      page = undefined;
+    }
     const target = opener?.isConnected && (!parent || parent.contains(opener)) ? opener : parent;
     target?.focus({ preventScroll: true });
     if (parent && !parent.contains(doc.activeElement)) parent.focus({ preventScroll: true });

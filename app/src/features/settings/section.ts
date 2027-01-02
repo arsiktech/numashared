@@ -14,7 +14,7 @@ export function settingsSectionToParam(section: SettingsInPageSection): Settings
   return section === 'household' ? undefined : section;
 }
 
-type SettingsNavSection = SettingsInPageSection | 'people' | 'data' | 'agents';
+export type DeskSection = SettingsInPageSection | 'people' | 'data' | 'agents' | 'import' | 'cards';
 
 /**
  * You and Account stay on this screen and are written to the URL. People, Data and AI agents are other
@@ -22,7 +22,7 @@ type SettingsNavSection = SettingsInPageSection | 'people' | 'data' | 'agents';
  */
 export function applySettingsSection(
   current: SettingsInPageSection,
-  next: SettingsNavSection,
+  next: DeskSection,
   write: (section: SettingsQuerySection | undefined) => void,
 ): boolean {
   if (next !== 'household' && next !== 'you' && next !== 'account') return false;
@@ -31,14 +31,18 @@ export function applySettingsSection(
   return true;
 }
 
-export type DeskSection = 'household' | 'people' | 'you' | 'data' | 'agents' | 'account';
-
 /** The section list on tablet and desk. Every settings screen a phone reaches from a row needs a place here too. */
-export const SETTINGS_NAV: { key: DeskSection; label: string; href: '/settings' | '/settings/people' | '/settings/export' | '/settings/agents' | '/settings?section=you' | '/settings?section=account' }[] = [
+export const SETTINGS_NAV = [
   { key: 'household', label: 'Household', href: '/settings' },
   { key: 'people', label: 'People and groups', href: '/settings/people' },
   { key: 'you', label: 'You', href: '/settings?section=you' },
-  { key: 'data', label: 'Data and export', href: '/settings/export' },
+  { key: 'data', label: 'Export CSV', href: '/settings/export' },
+  { key: 'import', label: 'Import a Google Sheet', href: '/import' },
+  { key: 'cards', label: 'Card sync', href: '/settings/card-sync' },
   { key: 'agents', label: 'AI agents', href: '/settings/agents' },
   { key: 'account', label: 'Account', href: '/settings?section=account' },
-];
+] as const;
+
+export function settingsNav(shared: boolean) {
+  return SETTINGS_NAV.filter((item) => shared || item.key !== 'cards');
+}

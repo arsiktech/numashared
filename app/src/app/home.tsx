@@ -3,12 +3,13 @@
 import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { UNDO_WINDOW_MS } from '@/core/undo';
 import { todayISO } from '@/store/ids';
 import { markSeen, useStore } from '@/store/store';
 import { openSheet } from '@/store/ui';
-import { Check, ChevDown, Search } from '@/ui/icons';
+import { Check, ChevDown, Plus, Search } from '@/ui/icons';
 import { Press, T } from '@/ui/primitives';
 import { useTheme } from '@/ui/theme';
 import { fonts, isWeb } from '@/ui/tokens';
@@ -17,11 +18,11 @@ import { Bands } from '@/features/home/bands';
 import { OrbButton, RecordRow } from '@/features/records';
 import type { LedgerRecord } from '@/core/types';
 import { dayLabel, sameDay } from '@/features/history/model';
-import { requestHistorySearch } from '@/features/history/search';
+import { closeHistorySearch, requestHistorySearch } from '@/features/history/search';
 import { SyncLine } from '@/features/home/syncline';
 import { HistoryThread } from '@/features/history/thread';
 import { RecordDetail } from '@/features/detail/content';
-import { WebTopBar } from '@/features/web/topbar';
+import { useWebShortcuts, WebTopBar } from '@/features/web/topbar';
 
 export default function Home() {
   const { h, ledger } = useHousehold();
@@ -32,7 +33,7 @@ export default function Home() {
   }, [h]);
   if (!h || !ledger) return <Redirect href="/welcome" />;
   if (layout === 'desk' || layout === 'tablet') return <DeskHome />;
-  return <PhoneHome freshIds={new Set(recent.filter((r) => Date.now() - r.at < 8000).map((r) => r.eventId))} />;
+  return <PhoneHome freshIds={new Set(recent.filter((r) => Date.now() - r.at < UNDO_WINDOW_MS).map((r) => r.eventId))} />;
 }
 
 type Row = { kind: 'day'; key: string; label: string } | { kind: 'record'; key: string; r: LedgerRecord; last: boolean };
@@ -76,9 +77,27 @@ function PhoneHome({ freshIds }: { freshIds: Set<string> }) {
     const r = interpolate(y.value, [gap - 30, gap], [26, 0], Extrapolation.CLAMP);
     return { borderTopLeftRadius: r, borderTopRightRadius: r };
   });
+  const searchButton = useRef<View>(null);
+  const returningFromSearch = useRef(false);
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused || !returningFromSearch.current) return;
+    returningFromSearch.current = false;
+    closeHistorySearch();
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+    if (isWeb) {
+      const frame = requestAnimationFrame(() => searchButton.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [focused]);
+  const search = () => {
+    returningFromSearch.current = true;
+    requestHistorySearch();
+    router.push('/history');
+  };
+  useWebShortcuts({ search });
   if (!h || !ledger) return null;
   const freshRecord = new Set(h.events.filter((e) => freshIds.has(e.id)).map((e) => ('recordId' in e ? e.recordId : '')));
-  const search = () => { requestHistorySearch(true); router.push('/history'); };
   const bands = <Bands h={h} balances={ledger.balances} hide={hide} />;
 
   return (
@@ -131,7 +150,7 @@ function PhoneHome({ freshIds }: { freshIds: Set<string> }) {
                   )}
                   {docked ? <T accessibilityRole="header" style={{ fontFamily: fonts.bold, fontSize: 17 }}>History</T> : null}
                   {ledger.records.length ? (
-                    <Press accessibilityRole="button" accessibilityLabel="Search history" onPress={search} style={{ minHeight: 44, minWidth: docked ? 92 : undefined, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                    <Press ref={searchButton} accessibilityRole="button" accessibilityLabel="Search history" onPress={search} style={{ minHeight: 44, minWidth: docked ? 92 : undefined, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
                       <Search size={18} color={c.ink} />
                       {docked ? null : <T style={{ fontSize: 16, fontFamily: fonts.medium }}>Search</T>}
                     </Press>
@@ -174,11 +193,16 @@ function EmptyState() {
   const invited = h.people.filter((p) => !p.joined && !p.archived && p.id !== h.youId);
   return (
     <View style={{ alignItems: 'center', paddingTop: 18, gap: 8 }}>
-      <View style={{ width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderStyle: 'dashed', borderColor: c.ink3, alignItems: 'center', justifyContent: 'center' }}>
-        <T style={{ fontSize: 30, color: c.ink2 }}>+</T>
-      </View>
-      <T style={{ fontFamily: fonts.bold, fontSize: 20 }}>Nothing here yet</T>
-      <T style={{ fontSize: 14, color: c.ink2, textAlign: 'center', maxWidth: 300 }}>{isWeb ? 'Press' : 'Tap'} the orb to add the first expense. {h.sync ? `Everyone in ${h.name} sees it straight away.` : 'It stays on this device until you share the household.'}</T>
+      <Press onPress={() => openSheet({ type: 'add' })} accessibilityLabel="Add the first expense"
+        style={{ alignItems: 'center', gap: 8 }}>
+        <View style={{ width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderStyle: 'dashed', borderColor: c.ink3, alignItems: 'center', justifyContent: 'center' }}>
+          <Plus size={24} color={c.ink} />
+        </View>
+        <T style={{ fontFamily: fonts.bold, fontSize: 20 }}>Add the first expense</T>
+      </Press>
+      <T style={{ fontSize: 14, color: c.ink2, textAlign: 'center', maxWidth: 300 }}>
+        {h.sync ? `Everyone in ${h.name} can see it after it syncs.` : 'It stays on this device until you share the household.'}
+      </T>
       <View style={{ alignSelf: 'stretch', marginTop: 10, backgroundColor: c.card, borderRadius: 18 }}>
         <Press noScale onPress={() => router.push('/setup/opening')} accessibilityLabel="Already owe each other money? Add an opening balance"
           style={{ padding: 16, borderBottomWidth: invited.length ? 1 : 0, borderBottomColor: c.hair }}>
@@ -201,23 +225,41 @@ function DeskHome() {
   const { c, layout } = useTheme();
   const [selected, setSelected] = useState<string | null>(null);
   const sel = useMemo(() => (selected && ledger?.byId[selected] ? selected : null), [selected, ledger]);
+  const opener = useRef<HTMLElement | null>(null);
+  const panel = useRef<View>(null);
+  useEffect(() => {
+    if (isWeb && sel && layout === 'desk') panel.current?.focus();
+  }, [sel, layout]);
   if (!h || !ledger) return null;
+  const select = (id: string) => {
+    if (layout !== 'desk') return openSheet({ type: 'detail', recordId: id });
+    if (isWeb) opener.current = document.activeElement as HTMLElement | null;
+    setSelected(id);
+  };
+  const closeDetail = () => {
+    setSelected(null);
+    if (opener.current?.isConnected) opener.current.focus();
+  };
+  const record = layout === 'desk' && sel ? ledger.byId[sel] : null;
   return (
     <View style={{ flex: 1, backgroundColor: c.dark ? c.bg : '#F1EFE8' }}>
-      <WebTopBar />
+      <WebTopBar home closeDetail={record ? closeDetail : undefined}
+        edit={record?.kind === 'expense' && !record.voided ? () => openSheet({ type: 'add', editRecordId: record.id }) : undefined} />
       <View style={{ flex: 1, flexDirection: 'row' }}>
         <ScrollView style={{ width: layout === 'desk' ? 360 : 320, flexGrow: 0, backgroundColor: c.bg, borderRightWidth: 1, borderRightColor: c.hair }}>
           <Bands h={h} balances={ledger.balances} hide={hide} compact />
-          <View style={{ padding: 24, gap: 6 }}>
+          <View style={{ padding: 24, gap: 18 }}>
+            <SyncLine />
             <MonthStats />
           </View>
         </ScrollView>
         <View style={{ flex: 1, minWidth: 0, backgroundColor: c.dark ? c.bg : '#F6F4EE', borderRightWidth: layout === 'desk' ? 1 : 0, borderRightColor: c.hair }}>
-          <HistoryThread selectedId={sel} onSelect={(id) => (layout === 'desk' ? setSelected(id) : openSheet({ type: 'detail', recordId: id }))} desk />
+          <HistoryThread selectedId={sel} onSelect={select} emptyContent={<EmptyState />} desk />
         </View>
         {layout === 'desk' ? (
-          <View style={{ width: 380, backgroundColor: c.bg }}>
-            {sel ? <RecordDetail recordId={sel} variant="panel" onClose={() => setSelected(null)} /> : <DeskHint />}
+          <View ref={panel} role={isWeb ? 'region' : undefined} accessibilityLabel={isWeb ? 'Record details' : undefined}
+            tabIndex={isWeb && sel ? -1 : undefined} style={{ width: 380, backgroundColor: c.bg }}>
+            {sel ? <RecordDetail recordId={sel} variant="panel" onClose={closeDetail} /> : <DeskHint />}
           </View>
         ) : null}
       </View>
@@ -230,9 +272,9 @@ function DeskHint() {
   return (
     <View style={{ padding: 24, gap: 10 }}>
       <Check size={22} color={c.ink3} />
-      <T style={{ fontFamily: fonts.bold, fontSize: 18 }}>Pick anything in the history</T>
-      <T style={{ color: c.ink2, fontSize: 14 }}>Its whole story shows here: who added it, every edit with the old amount, voids with their reason, and who has seen it.</T>
-      <T style={{ color: c.ink2, fontSize: 14, marginTop: 8 }}>Press N to add an expense, / to search, Esc to close.</T>
+      <T style={{ fontFamily: fonts.bold, fontSize: 18 }}>Record details</T>
+      <T style={{ color: c.ink2, fontSize: 14 }}>Choose a record to see who added it, who has seen it, previous amounts and reasons for voids.</T>
+      <T style={{ color: c.ink2, fontSize: 14, marginTop: 8 }}>Press N to add an expense, R to record a repayment, / to search or Esc to close.</T>
     </View>
   );
 }

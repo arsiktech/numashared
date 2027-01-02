@@ -97,7 +97,7 @@ function AddSheetFor({ h, spec, onClosed }: { h: Household } & SheetProps<'add'>
   const t = tone(groupOfPerson(h, draft.payerId));
   const pop = layout === 'desk' && !!spec.origin;
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} background={t.band} washTo={t.band} popover={pop} height={pop ? 'auto' : 'full'}
+    <Sheet spec={spec} onClosed={onClosed} background={t.band} washTo={t.band} popover={pop} height={pop ? 'auto' : 'full'}
       label={edit ? 'Edit expense' : 'New expense'}>
       <AddBody h={h} spec={spec} draft={draft} set={setDraft} t={t} pop={pop} />
     </Sheet>
@@ -108,7 +108,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   h: Household; spec: Extract<OpenSheet, { type: 'add' }>; draft: Draft; set: Dispatch<SetStateAction<Draft>>; t: GroupTone; pop: boolean;
 }) {
   const { c, tone, height: screenH, width: screenW, fontScale, largeText } = useTheme();
-  const { close } = useSheet();
+  const { close, canAct } = useSheet();
   const isTop = useUI((u) => u.sheets[u.sheets.length - 1]?.key === spec.key);
   const ledger = ledgerOf(h);
   const original = spec.editRecordId ? ledger.byId[spec.editRecordId]?.expense : undefined;
@@ -224,7 +224,7 @@ function AddBody({ h, spec, draft, set, t, pop }: {
   };
 
   const save = async () => {
-    if (saving.current) return;
+    if (!canAct() || saving.current) return;
     if (!matchesDraft(h, activeHousehold(getState()), draft.payerId)) { householdChanged(close); return; }
     if (!canSave || liveExact.current !== exact) { haptic.warn(); return; }
     saving.current = true;
@@ -354,9 +354,12 @@ function AddBody({ h, spec, draft, set, t, pop }: {
       ) : null}
     </>
   );
+  const ctaSpoken = ctaLabel === 'Try again'
+    ? `Try again, ${edit ? 'save changes' : 'add'} ${money(amount)}`
+    : ctaLabel === 'Save changes' ? `Save changes, ${money(amount)}` : ctaLabel;
   const cta = (
     <CTA variant={edit ? 'primary' : 'add'} label={ctaLabel} disabled={!canSave} onPress={save}
-      accessibilityLabel={exact?.problem ? ctaLabel : amount > 0 ? (edit ? `Save changes, ${money(amount)}` : `Add ${money(amount)}`) : 'Type an amount first'}
+      accessibilityLabel={ctaSpoken}
       right={pop && canSave && !edit ? <Kbd paper label="↵" /> : undefined} />
   );
   const receipt = (

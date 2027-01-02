@@ -8,10 +8,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevRight } from '@/ui/icons';
 import { Press, T } from '@/ui/primitives';
 import { useTheme } from '@/ui/theme';
-import { fonts, isAndroid, isIOS } from '@/ui/tokens';
+import { fonts, isAndroid, isIOS, isWeb } from '@/ui/tokens';
 import { ScreenHeader } from '@/features/onboarding/chrome';
 import { WebTopBar } from '@/features/web/topbar';
-import { SETTINGS_NAV, type DeskSection } from './section';
+import { activeHousehold, useStore } from '@/store/store';
+import { settingsNav, type DeskSection } from './section';
 
 export const useDesk = () => {
   const { layout } = useTheme();
@@ -41,9 +42,9 @@ export function SGroup({ title, children, first }: { title?: string; children: R
 }
 
 /** One settings row. Pass `onPress` to make it a button; `right` replaces the chevron. */
-export function SRow({ label, sub, value, icon, onPress, right, danger, last, first, a11y, chevron = true }: {
+export function SRow({ label, sub, value, icon, onPress, right, danger, last, first, a11y, expanded, chevron = true }: {
   label: string; sub?: string; value?: string; icon?: ReactNode; onPress?: () => void; right?: ReactNode; danger?: boolean;
-  last?: boolean; first?: boolean; a11y?: string; chevron?: boolean;
+  last?: boolean; first?: boolean; a11y?: string; expanded?: boolean; chevron?: boolean;
 }) {
   const { c } = useTheme();
   const desk = useDesk();
@@ -72,7 +73,7 @@ export function SRow({ label, sub, value, icon, onPress, right, danger, last, fi
     </View>
   );
   if (!onPress) return <View accessible={!right} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</View>;
-  return <Press noScale onPress={onPress} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</Press>;
+  return <Press noScale onPress={onPress} accessibilityState={{ expanded }} accessibilityLabel={a11y ?? [label, value, sub].filter(Boolean).join(', ')}>{body}</Press>;
 }
 
 /** A note inside a group, under the rows. */
@@ -95,6 +96,7 @@ export function SettingsShell({ title, back, active, children, footer, onSection
   const { c, layout } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const sync = useStore((s) => activeHousehold(s)?.sync);
   if (layout === 'phone') {
     return (
       <KeyboardAvoidingView behavior={isIOS ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.bg }}>
@@ -112,12 +114,13 @@ export function SettingsShell({ title, back, active, children, footer, onSection
       <WebTopBar />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 40, paddingHorizontal: 24 }}>
         <View style={{ width: '100%', maxWidth: 1100, alignSelf: 'center', flexDirection: desk ? 'row' : 'column', gap: desk ? 48 : 20, alignItems: 'flex-start' }}>
-          <View accessibilityRole="tablist" accessibilityLabel="Settings sections"
+          <View role={isWeb ? 'navigation' : undefined} accessibilityLabel="Settings sections"
             style={desk ? { width: 220, gap: 4 } : { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {SETTINGS_NAV.map((n) => {
+            {settingsNav(!!sync && !sync.setup).map((n) => {
               const on = n.key === active;
               return (
-                <Press key={n.key} noScale accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={n.label}
+                <Press key={n.key} noScale accessibilityRole="link" accessibilityState={isWeb ? undefined : { selected: on }}
+                  aria-current={isWeb && on ? 'page' : undefined} accessibilityLabel={n.label}
                   onPress={() => { if (!onSection?.(n.key)) router.navigate(n.href); }}
                   style={desk
                     ? { minHeight: 44, borderRadius: 12, justifyContent: 'center', paddingHorizontal: 14, backgroundColor: on ? c.chip2 : 'transparent' }

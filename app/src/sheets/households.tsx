@@ -4,6 +4,7 @@
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { closeHistorySearch } from '@/features/history/search';
 import { SAMPLE_IDS } from '@/core';
 import type { Household } from '@/core/types';
 import { ledgerOf, loadSample, switchHousehold, useStore, yourGroup } from '@/store/store';
@@ -17,7 +18,7 @@ import type { SheetProps } from './host';
 
 export function HouseholdsSheet({ spec, onClosed }: SheetProps<'households'>) {
   return (
-    <Sheet origin={spec.origin} onClosed={onClosed} height="auto" label="Your households">
+    <Sheet spec={spec} onClosed={onClosed} height="auto" label="Your households">
       <Body />
     </Sheet>
   );
@@ -41,13 +42,13 @@ function Body() {
       <SheetScrollView contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 14, gap: 14 }}>
         {households.map((h) => (
           <HouseholdCard key={h.id} h={h} current={h.id === activeId} hide={hide}
-            onPress={() => { switchHousehold(h.id); close(); router.replace('/home'); }} />
+            onPress={() => { if (h.id !== activeId) closeHistorySearch(); switchHousehold(h.id); close(); router.replace('/home'); }} />
         ))}
       </SheetScrollView>
       <View style={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: Math.max(insets.bottom + 4, 20), gap: 10 }}>
         <Wide label="New household" onPress={() => go('/setup/new')} />
         <Wide label="Join with a code" onPress={() => go('/join')} />
-        {!sampleLoaded ? <Wide label="Look around a sample household" onPress={() => { loadSample(); close(); router.replace('/home'); }} /> : null}
+        {!sampleLoaded ? <Wide label="Look around a sample household" onPress={() => { closeHistorySearch(); loadSample(); close(); router.replace('/home'); }} /> : null}
       </View>
     </View>
   );

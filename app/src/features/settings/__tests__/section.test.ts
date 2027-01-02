@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applySettingsSection, SETTINGS_NAV, settingsSectionFromParam, settingsSectionToParam } from '../section';
+import { applySettingsSection, SETTINGS_NAV, settingsNav, settingsSectionFromParam, settingsSectionToParam } from '../section';
 
 describe('settings section URL', () => {
   test('reads You and Account, and treats anything else as Household', () => {
@@ -35,4 +35,13 @@ describe('settings section URL', () => {
   test('AI agents has its own place in the tablet and desk section list', () => {
     expect(SETTINGS_NAV.find((n) => n.key === 'agents')).toEqual({ key: 'agents', label: 'AI agents', href: '/settings/agents' });
   });
+});
+
+test('desktop links to import and gates card sync like the phone data section', () => {
+  expect(settingsNav(false).map((item) => item.href)).toContain('/import');
+  expect(settingsNav(false).map((item) => item.href)).not.toContain('/settings/card-sync');
+  expect(settingsNav(true).map((item) => item.href)).toContain('/settings/card-sync');
+  for (const key of ['import', 'cards'] as const) {
+    expect(applySettingsSection('account', key, () => { throw new Error('must navigate'); })).toBe(false);
+  }
 });

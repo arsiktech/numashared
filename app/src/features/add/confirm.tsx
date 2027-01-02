@@ -30,7 +30,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const { close, escape } = useSheet();
+  const { close, escape, canAct } = useSheet();
   const [reason, setReason] = useState<string | null>(null);
   const [other, setOther] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +39,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
 
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    if (!canAct()) return;
     if (!ready || busy) { if (!ready) haptic.warn(); return; }
     setBusy(true);
     const err = await onConfirm(finalReason);
@@ -55,7 +56,7 @@ export function ConfirmBody({ title, sub, reasons, explain, action, onConfirm, n
         <T style={{ fontFamily: fonts.semibold, fontSize: 13, color: c.ink2, paddingTop: 20, paddingBottom: 8 }}>
           Why?{needsReason ? null : <T style={{ fontSize: 13, color: c.ink2, opacity: 0.8 }}>{'  '}optional</T>}
         </T>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Why" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <View role={isWeb ? 'group' : undefined} accessibilityLabel="Why" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {reasons.map((r) => (
             <Chip key={r} label={r} on={reason === r} onPress={() => { haptic.tick(); setError(null); setReason(reason === r ? null : r); }} />
           ))}

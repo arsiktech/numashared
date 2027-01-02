@@ -1,7 +1,7 @@
 // Screen chrome shared by the setup, join and settings screens: the back header (iOS text back
 // with a large condensed title, Android arrow with a left-aligned title), a scrolling body with a
 // pinned footer on phones, and the form pieces (label, text field, segmented control, select row).
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   KeyboardAvoidingView, ScrollView, TextInput, View, type StyleProp, type TextInputProps,
   type TextStyle, type ViewStyle,
@@ -132,15 +132,17 @@ export function Segmented<V extends string>({ options, value, onChange, label, t
 }
 
 /** A select row that opens an inline list of options under it. */
-export function Select<V extends string>({ value, options, onChange, label, disabled, right }: {
-  value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; label: string; disabled?: boolean; right?: ReactNode;
+export function Select<V extends string>({ value, options, onChange, label, disabled, right, buttonRef }: {
+  buttonRef?: RefObject<View | null>; value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; label: string; disabled?: boolean; right?: ReactNode;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
+  const local = useRef<View>(null);
+  const trigger = buttonRef ?? local;
   const current = options.find((o) => o.value === value)?.label ?? value;
   return (
     <View style={{ borderRadius: radius.field, backgroundColor: c.card, borderWidth: 1, borderColor: open ? c.ink : c.hair, overflow: 'hidden' }}>
-      <Press noScale disabled={disabled} onPress={() => setOpen(!open)} accessibilityLabel={`${label}: ${current}`}
+      <Press ref={trigger} noScale disabled={disabled} onPress={() => setOpen(!open)} accessibilityLabel={`${label}: ${current}`}
         accessibilityState={{ expanded: open, disabled: !!disabled }}
         style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, gap: 10 }}>
         <T style={{ flex: 1, fontSize: 17, paddingVertical: 12 }}>{current}</T>
@@ -152,7 +154,7 @@ export function Select<V extends string>({ value, options, onChange, label, disa
             const on = o.value === value;
             return (
               <Press key={o.value} noScale accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
-                onPress={() => { onChange(o.value); setOpen(false); }}
+                onPress={() => { onChange(o.value); setOpen(false); if (isWeb) trigger.current?.focus(); }}
                 style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, gap: 12,
                   backgroundColor: on ? c.chip : 'transparent', borderTopWidth: i ? 1 : 0, borderTopColor: c.hair }}>
                 <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? c.ink : c.ink3, alignItems: 'center', justifyContent: 'center' }}>
