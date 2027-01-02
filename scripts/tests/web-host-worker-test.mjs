@@ -153,3 +153,96 @@ test("GET /join/* allows the invite form 307 redirect to the backend under CSP3"
     "default-src 'none'; form-action 'self' https://adept-camel-457.convex.site; frame-ancestors 'none'",
   );
 });
+
+test("invite pages are told the visitor's device; other pages are not", async () => {
+  for (const [path, expected] of [["/join/TEST42", "Example iPhone"], ["/privacy", undefined]]) {
+    const calls = capture();
+    await worker.fetch(new Request(`https://shared.numaworth.com${path}`, { headers: { "user-agent": "Example iPhone" } }), env);
+    assert.equal(calls[0].init.headers["User-Agent"], expected, path);
+    assert.equal(calls[0].init.headers["x-numa-public-origin"], expected && "https://shared.numaworth.com", path);
+  }
+});
+
+const inviteForm = (headers = {}) => new Request("https://shared.numaworth.com/join/TEST42?code=TEST42", {
+  method: "POST",
+  headers: { "cf-connecting-ip": "203.0.113.7", "user-agent": "Example iPhone", ...headers },
+});
+const inviteEnv = { ...env, NUMA_SHARED_INVITE_PROXY_SECRET: "made-up-proxy-secret-0123456789abcdef" };
+
+test("with the shared secret, invite details are served here and name the visitor's own IP", async () => {
+  const calls = capture(new Response("details", { status: 200, headers: { "set-cookie": "a=b" } }));
+  const response = await worker.fetch(inviteForm({ "x-numa-client-ip": "198.51.100.1", "x-numa-invite-proxy-secret": "forged" }), inviteEnv);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "details");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal(calls[0].url, "https://adept-camel-457.convex.site/proxied-join/TEST42?code=TEST42");
+  assert.deepEqual(calls[0].init.headers, {
+    Accept: "*/*",
+    "User-Agent": "Example iPhone",
+    "x-numa-public-origin": "https://shared.numaworth.com",
+    "x-numa-invite-proxy-secret": inviteEnv.NUMA_SHARED_INVITE_PROXY_SECRET,
+    "x-numa-client-ip": "203.0.113.7",
+  });
+});
+
+test("a limited visitor sees the limit, not a redirect around it", async () => {
+  capture(new Response("Please wait and try again.", { status: 429, headers: { "retry-after": "60" } }));
+  const response = await worker.fetch(inviteForm(), inviteEnv);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "60");
+});
+
+test("a backend that can't be reached gives a page to retry, not a crash or a second count", async () => {
+  globalThis.fetch = async () => { throw new TypeError("network"); };
+  const response = await worker.fetch(inviteForm(), inviteEnv);
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /try again/);
+});
+
+test("a gateway's error gives the same page after one lookup, and the next try works", async () => {
+  for (const status of [500, 502, 503, 504, 522]) {
+    const calls = capture(new Response("Gateway Timeout", { status }));
+    const response = await worker.fetch(inviteForm(), inviteEnv);
+    const body = await response.text();
+    assert.equal(response.status, 503, String(status));
+    assert.match(body, /try again/);
+    assert.doesNotMatch(body, /Gateway/);
+    assert.match(response.headers.get("content-type"), /text\/html/);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(calls.length, 1, String(status));
+  }
+  capture(new Response("details", { status: 200 }));
+  const next = await worker.fetch(inviteForm(), inviteEnv);
+  assert.equal(next.status, 200);
+  assert.equal(await next.text(), "details");
+});
+
+test("opening an invite while the backend is down gives the same page; other pages are untouched", async () => {
+  const open = (path, method = "GET") => worker.fetch(new Request(`https://shared.numaworth.com${path}`, { method }), env);
+  globalThis.fetch = async () => { throw new TypeError("network"); };
+  const offline = await open("/join/TEST42");
+  assert.equal(offline.status, 503);
+  assert.match(await offline.text(), /try again/);
+  capture(new Response("Bad Gateway", { status: 502 }));
+  assert.match(await (await open("/join/TEST42")).text(), /try again/);
+  capture(new Response("Bad Gateway", { status: 502 }));
+  assert.equal(await (await open("/join/TEST42", "HEAD")).text(), "");
+  capture(new Response("Bad Gateway", { status: 502 }));
+  const privacy = await open("/privacy");
+  assert.equal(privacy.status, 502);
+  assert.equal(await privacy.text(), "Bad Gateway");
+});
+
+test("without the secret, or when the backend refuses it or is too old, the form goes to the backend itself", async () => {
+  const unset = capture();
+  const redirected = await worker.fetch(inviteForm(), env);
+  assert.equal(redirected.status, 307);
+  assert.equal(redirected.headers.get("location"), "https://adept-camel-457.convex.site/join/TEST42?code=TEST42");
+  assert.equal(unset.length, 0);
+
+  for (const status of [403, 404]) {
+    const refused = capture(new Response("{}", { status }));
+    assert.equal((await worker.fetch(inviteForm(), inviteEnv)).status, 307);
+    assert.equal(refused.length, 1);
+  }
+});
