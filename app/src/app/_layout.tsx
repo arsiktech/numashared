@@ -11,6 +11,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { isScreenCovered, useUI } from '@/store/ui';
 import { hydrate } from '@/store/store';
 import { startSyncRuntime } from '@/sync/runtime';
+import { loadInviteOffer } from '@/features/onboarding/inviteOffer';
 import { ThemeProvider, useTheme } from '@/ui/theme';
 import { installCyrillicFaces } from '@/ui/cyrillicFaces';
 import { fontFiles, isWeb } from '@/ui/tokens';
@@ -26,7 +27,7 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontFiles);
   const [ready, setReady] = useState(false);
   const [cyrillicReady, setCyrillicReady] = useState(!isWeb);
-  useEffect(() => { hydrate().finally(() => { setReady(true); startSyncRuntime(); }); }, []);
+  useEffect(() => { hydrate().finally(() => { setReady(true); startSyncRuntime(); void loadInviteOffer(); }); }, []);
   useEffect(() => {
     if (!fontsLoaded) return;
     let cancel = false;

@@ -1,9 +1,9 @@
 // Welcome. Phone: the two-band hero ("Share the" / "house money.") with the orb on the seam and the
 // actions on a paper sheet below. Tablet and desk web: the hero fills the left half and the actions
 // sit in a card on the right. Two ways in: start a household, or join one with an invite.
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadSample, unlock, useStore } from '@/store/store';
 import { Lock } from '@/ui/icons';
@@ -12,9 +12,13 @@ import { useTheme } from '@/ui/theme';
 import { fonts, isWeb } from '@/ui/tokens';
 import { PUBLIC_SITE_URL } from '@/sync/config';
 import { Brand, MiniOrb } from '@/features/onboarding/chrome';
+import { cancelPaste, useInviteOffer } from '@/features/onboarding/inviteOffer';
+import { InviteOfferCard } from '@/features/onboarding/inviteOfferCard';
 
 export default function Welcome() {
   const { layout } = useTheme();
+  // Leaving Welcome cancels a paste. Here, not in the card, which a rotation can remount.
+  useFocusEffect(useCallback(() => cancelPaste, []));
   return layout === 'phone' ? <PhoneWelcome /> : <DeskWelcome />;
 }
 
@@ -89,6 +93,9 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
   const locked = useStore((s) => s.locked && s.households.length > 0);
   const lockedCount = useStore((s) => s.households.length);
   const existing = useStore((s) => (s.locked ? undefined : s.households[0]));
+  const offerInvite = useInviteOffer();
+  // Any other way in wins over a paste still under way, from the tap on.
+  const go: typeof router.push = (...to) => { cancelPaste(); router.push(...to); };
   return (
     <View>
       {!desk ? (
@@ -100,6 +107,7 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
       ) : locked ? (
         <T style={{ fontSize: 14, color: c.ink2, marginTop: -8, marginBottom: 18 }}>This device is locked. Your households are still here.</T>
       ) : null}
+      {offerInvite ? <InviteOfferCard /> : null}
       <View style={{ gap: 12 }}>
         {locked ? (
           <CTA label="Unlock" icon={<Lock size={20} color={c.bg} />} onPress={() => { unlock(); router.replace('/home'); }} />
@@ -109,21 +117,21 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
               <CTA label={`Open ${existing.name}`} onPress={() => router.replace('/home')}
                 accessibilityLabel={`Open ${existing.name}, the household you already have here`} />
             ) : null}
-            <CTA label={existing ? 'Start another household' : 'Start a household'} variant={existing ? 'second' : 'primary'}
-              onPress={() => router.push('/setup/account')}
+            <CTA label={existing ? 'Start another household' : 'Start a household'} variant={existing || offerInvite ? 'second' : 'primary'}
+              onPress={() => go('/setup/account')}
               accessibilityLabel="Start a household. You set it up and invite the others" />
-            <CTA label="Join with an invite" variant="second" onPress={() => router.push('/join')}
+            <CTA label="Join with an invite" variant="second" onPress={() => go('/join')}
               accessibilityLabel="Join with an invite. Someone already set up your household" />
           </>
         )}
       </View>
       {!locked ? (
         <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', columnGap: 18, marginTop: desk ? 14 : 10 }}>
-          <Press onPress={() => router.push({ pathname: '/setup/account', params: { mode: 'signin' } })} accessibilityRole="link"
+          <Press onPress={() => go({ pathname: '/setup/account', params: { mode: 'signin' } })} accessibilityRole="link"
             accessibilityLabel="Already use Numa Shared? Sign in" style={{ minHeight: 44, justifyContent: 'center' }}>
             <T style={{ fontSize: 14, fontFamily: fonts.bold, textDecorationLine: 'underline' }}>I already have an account</T>
           </Press>
-          <Press onPress={() => router.push('/import')} accessibilityRole="link"
+          <Press onPress={() => go('/import')} accessibilityRole="link"
             accessibilityLabel="Import a Google Sheet" style={{ minHeight: 44, justifyContent: 'center' }}>
             <T style={{ fontSize: 14, color: c.ink2, textDecorationLine: 'underline' }}>Import a Google Sheet</T>
           </Press>
@@ -131,7 +139,7 @@ function WelcomeActions({ desk }: { desk?: boolean }) {
             accessibilityLabel="Look around a sample household" style={{ minHeight: 44, justifyContent: 'center' }}>
             <T style={{ fontSize: 14, color: c.ink2, textDecorationLine: 'underline' }}>Look around a sample</T>
           </Press>
-          <Press onPress={() => (isWeb ? window.open(`${PUBLIC_SITE_URL}/privacy`, '_blank', 'noopener') : Linking.openURL(`${PUBLIC_SITE_URL}/privacy`))}
+          <Press onPress={() => { cancelPaste(); if (isWeb) window.open(`${PUBLIC_SITE_URL}/privacy`, '_blank', 'noopener'); else void Linking.openURL(`${PUBLIC_SITE_URL}/privacy`); }}
             accessibilityRole="link" accessibilityLabel="Privacy" style={{ minHeight: 44, justifyContent: 'center' }}>
             <T style={{ fontSize: 14, color: c.ink2, textDecorationLine: 'underline' }}>Privacy</T>
           </Press>
