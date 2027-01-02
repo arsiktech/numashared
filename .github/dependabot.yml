@@ -1,0 +1,124 @@
+# Security and minor/patch dependency updates. Majors are not opened as version updates;
+# they go to the daily release card. GitHub Actions: security updates only.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "npm"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      npm-app-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-app-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "npm"
+    directory: "/tools/card-sync"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      npm-tools-card-sync-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-tools-card-sync-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "npm"
+    directory: "/tools/web-host"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      npm-tools-web-host-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-tools-web-host-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "swift"
+    directory: "/NumaSharedCore"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      swift-NumaSharedCore-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      swift-NumaSharedCore-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "swift"
+    directory: "/NumaSharedSync"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Atlantic/Canary"
+    open-pull-requests-limit: 5
+    groups:
+      swift-NumaSharedSync-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      swift-NumaSharedSync-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # 0 disables version-update PRs; security updates still open.
+    open-pull-requests-limit: 0
