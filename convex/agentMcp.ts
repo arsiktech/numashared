@@ -297,12 +297,13 @@ export const mcp = httpAction(async (ctx, request) => {
             supportedVersions: SUPPORTED_VERSIONS,
             capabilities: { tools: {} },
             instructions,
+            cacheScope: "private",
             ttlMs: 0,
           }),
         };
       case "ping": return { reply: done({}) };
       case "tools/list":
-        return { reply: done(modern ? { tools: toolList(), ttlMs: 0 } : { tools: toolList() }) };
+        return { reply: done(modern ? { tools: toolList(), cacheScope: "private", ttlMs: 0 } : { tools: toolList() }) };
       case "tools/call": {
         const name = String(m.params?.name ?? "");
         const tool = available.find((t) => t.name === name);
