@@ -1,8 +1,8 @@
 // "Connect to Numa Shared": the consent page an AI agent sends the person to (convex/agentOAuth.ts).
 // The agent (Claude, ChatGPT, Cursor…) opened /oauth/authorize, which checked it and sent the browser
 // here with a one-time request id. The signed-in person connects or declines; either way the browser
-// goes back to the agent. Connecting covers all of the person's households and turns every switch
-// on, whatever scope the agent asked for; the person changes them in Settings, AI agents.
+// goes back to the agent. Connecting covers all of the person's households with either the usual
+// adjustable switches or a read-only grant that cannot be upgraded.
 import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -37,7 +37,7 @@ export default function Connect() {
   const signIn = useSignInOptions();
   const [info, setInfo] = useState<AgentRequest | null>(null);
   const [households, setHouseholds] = useState<Array<{ id: string; name: string | null }> | null>(null);
-  const [busy, setBusy] = useState<'connect' | 'decline' | null>(null);
+  const [busy, setBusy] = useState<'connect' | 'readOnly' | 'decline' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<'connected' | 'declined' | null>(null);
 
@@ -71,10 +71,11 @@ export default function Connect() {
   const pending = info?.status === 'pending' ? info : null;
   const agent = pending?.agent ?? 'This agent';
 
-  const connect = async () => {
-    setBusy('connect'); setError(null);
+  const connect = async (readOnly: boolean) => {
+    if (busy) return;
+    setBusy(readOnly ? 'readOnly' : 'connect'); setError(null);
     try {
-      const { redirectTo } = await agents.consent.approve(request);
+      const { redirectTo } = await (readOnly ? agents.consent.approve(request, true) : agents.consent.approve(request));
       haptic.success();
       setDone('connected');
       returnTo(redirectTo);
@@ -84,6 +85,7 @@ export default function Connect() {
     } finally { setBusy(null); }
   };
   const decline = async () => {
+    if (busy) return;
     setBusy('decline'); setError(null);
     try {
       const { redirectTo } = await agents.consent.deny(request);
@@ -126,7 +128,13 @@ export default function Connect() {
       ) : pending ? (
         <>
           <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 12 }}>
-            {`${agent} will act as you in all your households. It can read who paid, who owes whom and the records, add expenses and repayments, edit and void records, and manage the household. Its changes show in the household as yours, and recent versions of the Numa Shared app add “via ${agent}”. You can turn each of these off in Settings, AI agents. It can’t delete your account, delete or leave a household, or remove anyone, and Numa Shared never moves money.`}
+            {`${agent} can read members, records and balances in all your households, including ones you join later.`}
+          </T>
+          <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 10 }}>
+            Full access also lets it add, edit and void records, invite people and manage households as you. You can turn these permissions off in Settings, AI agents. Read-only access never allows changes.
+          </T>
+          <T style={{ fontSize: 14, lineHeight: 20, color: c.ink2, marginTop: 10 }}>
+            Neither option lets it remove people, leave or delete households, or delete your account. Numa Shared never moves money.
           </T>
           <View style={{ marginTop: 18, backgroundColor: c.card, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 4 }}>
             {pending.verifiedHost ? (
@@ -157,7 +165,10 @@ export default function Connect() {
         // Signed out on the web, Don’t connect lines up with the sign-in buttons above it.
         <View style={[{ gap: 12, marginTop: 24 }, !session && signIn.google && isWeb ? signInColumn : null]}>
           {session ? (
-            <CTA label={busy === 'connect' ? 'Connecting…' : `Connect ${agent}`} disabled={!!busy || !households} onPress={() => { void connect(); }} />
+            <>
+              <CTA label={busy === 'connect' ? 'Connecting…' : 'Connect with full access'} disabled={!!busy || !households} onPress={() => { void connect(false); }} />
+              <CTA variant="second" label={busy === 'readOnly' ? 'Connecting…' : 'Connect read-only'} disabled={!!busy || !households} onPress={() => { void connect(true); }} />
+            </>
           ) : signIn.any ? (
             <SignInButtons verb="to connect" disabled={!!busy} />
           ) : (

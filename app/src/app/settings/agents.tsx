@@ -5,7 +5,7 @@
 // - Claude and ChatGPT chat apps can't add a connector from a prompt, so they get the bare address
 //   and the person approves them on the "Connect to Numa Shared" page (app/src/app/connect.tsx).
 // Every connection reads. Three switches per connection (features/agents/permissions.ts) let it add,
-// edit, or manage the household as this person; new connections start with all three on and the
+// edit, or manage the household as this person; standard connections start with all three on and the
 // server checks them on every call. No agent can delete the account or a household, leave or
 // remove anyone. Numa Shared never moves money.
 import { useCallback, useEffect, useState } from 'react';
@@ -45,7 +45,7 @@ export default function AgentsScreen() {
   const { h } = useHousehold();
   const [list, setList] = useState<AgentConnection[] | undefined>(undefined);
   const [activity, setActivity] = useState<AgentActivity[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'setup' | 'readOnly' | 'other' | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A prompt that didn't reach the clipboard, shown here once so its connection isn't lost.
   const [uncopied, setUncopied] = useState<string | null>(null);
@@ -71,17 +71,17 @@ export default function AgentsScreen() {
   }
 
   // Not async before copySetupPrompt: the clipboard write has to start inside the tap.
-  const copySetup = () => {
+  const copySetup = (readOnly: boolean) => {
     if (busy) return;
-    setBusy(true); setError(null); setUncopied(null);
-    copySetupPrompt({ connect: agents.connect, copy: copyPrompt, now: Date.now() }).then(
+    setBusy(readOnly ? 'readOnly' : 'setup'); setError(null); setUncopied(null);
+    copySetupPrompt({ connect: agents.connect, copy: copyPrompt, now: Date.now(), readOnly }).then(
       ({ prompt, copied }) => {
         haptic.success();
         if (!copied) setUncopied(prompt);
         else if (isWeb) showToast(COPIED);
       },
       (e) => { haptic.warn(); const code = failureOf(e).code; setError(agentFailure(code) ?? explainFailure(code)); },
-    ).finally(() => { setBusy(false); void refresh(); });
+    ).finally(() => { setBusy(null); void refresh(); });
   };
   const addTo = async (app: keyof typeof AGENT_APPS) => {
     const target = AGENT_APPS[app];
@@ -101,7 +101,7 @@ export default function AgentsScreen() {
   };
   const copyPro = () => {
     if (busy) return;
-    setBusy(true); setError(null); setUncopied(null);
+    setBusy('other'); setError(null); setUncopied(null);
     const made = proLink.issue().then(({ key }) => proLinkText(h.id, key));
     const copied = writeClipboardLater(made).catch(() => false);
     made.then(
@@ -111,12 +111,12 @@ export default function AgentsScreen() {
         else if (isWeb) showToast('Pro app key copied. Paste it in the Pro app, Settings.');
       },
       (e) => { haptic.warn(); const code = failureOf(e).code; setError(explainFailure(code)); },
-    ).finally(() => setBusy(false));
+    ).finally(() => setBusy(null));
   };
   const disconnect = async (id: string) => {
-    setBusy(true); setError(null);
+    setBusy('other'); setError(null);
     try { await agents.disconnect(id); await refresh(); } catch (e) { setError(explainFailure(failureOf(e).code)); }
-    finally { setBusy(false); }
+    finally { setBusy(null); }
   };
   // "today", "yesterday", or a weekday or date, which keep their capitals.
   const day = (ts: number) => { const d = relativeDay(ts); return d === 'Today' || d === 'Yesterday' ? d.toLowerCase() : d; };
@@ -131,13 +131,15 @@ export default function AgentsScreen() {
   return (
     <SettingsShell title="AI agents" back="Settings" active="agents">
       <T style={{ fontSize: 16, lineHeight: 22, color: c.ink2, marginTop: 8, paddingHorizontal: 4 }}>
-        An agent you connect acts as you in all your households. It can always read who paid and who owes whom. Its switches below decide what else it can do; its changes show in the history as yours, and recent versions of the app add “via” the agent. No agent can delete your account or a household, or remove anyone. Numa Shared never moves money.
+        Anyone with the prompt can read members, records and balances in all your households. The standard prompt also lets the agent add, edit and void records and manage households as you. You can turn those permissions off below.
       </T>
 
-      <CTA style={{ marginTop: 20 }} label={busy ? 'Copying…' : 'Copy setup prompt'} disabled={busy}
-        icon={<Copy size={18} color={busy ? c.ink3 : c.bg} />} onPress={copySetup} />
+      <CTA style={{ marginTop: 20 }} label={busy === 'setup' ? 'Copying…' : 'Copy setup prompt'} disabled={!!busy}
+        icon={<Copy size={18} color={busy ? c.ink3 : c.bg} />} onPress={() => copySetup(false)} />
+      <CTA style={{ marginTop: 10 }} variant="second" label={busy === 'readOnly' ? 'Copying…' : 'Copy read-only prompt'}
+        disabled={!!busy} onPress={() => copySetup(true)} />
       <T style={{ fontSize: 14, lineHeight: 20, color: c.ink2, marginTop: 10, paddingHorizontal: 4 }}>
-        Paste it into Claude Code, Codex, Cursor, Hermes or any agent that supports MCP. The agent sets itself up.
+        Paste the prompt only into an agent you trust. A read-only connection can’t make changes.
       </T>
 
       {error ? (
@@ -178,8 +180,12 @@ export default function AgentsScreen() {
         const permissions = agent.permissions ?? READ_ONLY;
         return (
           <SGroup key={agent.id} title={agent.name}>
-            <SRow label="Read households" value="Always" chevron={false} sub={permissionSummary(permissions)} />
-            {AGENT_SWITCHES.map((item) => (
+            {agent.readOnly ? (
+              <SRow label="Read-only access" chevron={false} sub="To allow changes, disconnect this agent and connect it again with full access." />
+            ) : (
+              <SRow label="Read households" value="Always" chevron={false} sub={permissionSummary(permissions)} />
+            )}
+            {!agent.readOnly && AGENT_SWITCHES.map((item) => (
               <SRow key={item.key} label={item.label} sub={item.sub} chevron={false}
                 right={<Toggle label={`${item.label}, ${agent.name}`} value={permissions[item.key]} android={isAndroid}
                   onChange={(allowed) => { void setPermission(agent, item.key, allowed); }} />} />

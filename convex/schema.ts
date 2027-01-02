@@ -319,6 +319,8 @@ export default defineSchema({
     keyHint: v.optional(v.string()),
     clientId: v.optional(v.string()),
     potId: v.optional(v.string()),
+    // Unlike three disabled switches, this grant cannot be upgraded in place.
+    readOnly: v.optional(v.literal(true)),
     permissions: v.optional(agentPermissionsValidator),
     createdAt: v.number(),
     lastUsedAt: v.optional(v.number()),

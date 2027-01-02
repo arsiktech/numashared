@@ -35,6 +35,11 @@ export type AgentTool = {
 /** A mistake in what the agent sent: reported back to it as a tool error, never as a server failure. */
 export class AgentInputError extends Error {}
 
+export const READ_ONLY_INSTRUCTIONS =
+  "This connection is read-only. You can read household members, records and balances, but cannot change them. "
+  + "Use list_households for household ids and list_members for member ids. Amounts are in minor units. "
+  + "A positive balance means the person is owed money. Numa Shared never moves money.";
+
 export const AGENT_INSTRUCTIONS =
   "Numa Shared records who paid, who benefited and who owes whom in a household. Numa Shared never moves money: "
   + "recording a repayment only notes money that moved elsewhere. "

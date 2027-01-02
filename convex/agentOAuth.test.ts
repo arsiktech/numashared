@@ -525,7 +525,8 @@ describe("Agent connection with OAuth (MCP authorization)", () => {
     expect(discover.status).toBe(200);
     expect(discover.body.result).toMatchObject({ resultType: "complete", supportedVersions: expect.arrayContaining(["2026-07-28", "2025-11-25"]) });
     const list = await mcp(t, access, "tools/list", meta, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" });
-    expect(list.body.result).toMatchObject({ resultType: "complete", cacheScope: "public" });
+    expect(list.body.result).toMatchObject({ resultType: "complete", ttlMs: 0 });
+    expect(list.body.result.cacheScope).not.toBe("public");
     const tools = list.body.result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean } }>;
     expect(tools.filter((tool) => tool.name.startsWith("list_") || tool.name.startsWith("get_")).every((tool) => tool.annotations.readOnlyHint)).toBe(true);
     expect(tools.find((tool) => tool.name === "add_expense")?.annotations.readOnlyHint).toBe(false);
@@ -710,7 +711,44 @@ describe("OAuth scopes for writes", () => {
     return { scope: tokens.body.scope as string, permissions: connection!.permissions, refresh: tokens.body.refresh_token as string, clientId };
   }
 
-  test("every new connection is granted both scopes and starts with every switch on, whatever it asked for", async () => {
+  test("read-only approval limits discovery and writes through refresh and disconnect", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const client = (await register(t)).body;
+    const { verifier, challenge } = pkce();
+    const start = await authorize(t, client.client_id, await challenge, { scope: "shared:read shared:write" });
+    const request = requestIdOf(start.headers.get("location")!);
+    const alice = identity(t, "alice");
+    const { redirectTo } = await alice.action(api.agentOAuth.approve, { request, readOnly: true });
+    const [row] = await alice.query(api.agentAccess.listMine, {});
+    expect(row).toMatchObject({ readOnly: true, permissions: { addRecords: false, editRecords: false, manageHousehold: false } });
+    const grant = { client_id: client.client_id, resource: RESOURCE };
+    const tokens = await tokenRequest(t, {
+      ...grant, grant_type: "authorization_code", code: new URL(redirectTo).searchParams.get("code")!,
+      code_verifier: verifier, redirect_uri: REDIRECT,
+    });
+    expect(tokens.status).toBe(200);
+    expect(tokens.body.scope).toBe("shared:read");
+    const check = async (access: string) => {
+      const list = await mcp(t, access, "tools/list");
+      expect(list.body.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+        "get_balances", "list_households", "list_members", "list_records",
+      ]);
+      expect((await callTool(t, access, "list_households")).body.result.structuredContent).toBeDefined();
+      for (const name of ["list_members", "list_records", "get_balances"]) {
+        expect((await callTool(t, access, name, { household: POT })).body.result.structuredContent).toBeDefined();
+      }
+      expect((await callTool(t, access, "create_invite", { household: POT, request_id: "readonly-request-001" })).body.error.message).toMatch(/Unknown tool/);
+    };
+    await check(tokens.body.access_token);
+    const refresh = await tokenRequest(t, { ...grant, grant_type: "refresh_token", refresh_token: tokens.body.refresh_token });
+    expect(refresh.body.scope).toBe("shared:read");
+    await check(refresh.body.access_token);
+    await alice.mutation(api.agentAccess.disconnect, { id: row!.id });
+    expect((await mcp(t, refresh.body.access_token, "tools/list")).status).toBe(401);
+  });
+
+  test("default approval grants both scopes and starts with every switch on, whatever it asked for", async () => {
     for (const scope of ["shared:read", "shared:read offline_access", "shared:read shared:write", "shared:write offline_access", null]) {
       const t = convexTest(schema, modules);
       await seed(t);
@@ -722,7 +760,7 @@ describe("OAuth scopes for writes", () => {
     }
   });
 
-  test("the consent page shows the same text for every request: there is no read-only variant", async () => {
+  test("the person chooses the grant, not the client requesting access", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
     const client = (await register(t)).body;

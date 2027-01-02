@@ -34,7 +34,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { accountIsUsable, closeConnection, defaultAgentPermissions, maximumAgents } from "./agentAccess";
+import { accountIsUsable, closeConnection, defaultAgentPermissions, maximumAgents, readOnlyAgentPermissions } from "./agentAccess";
 import { fail, requireActiveMembership, requireSession } from "./lib/access";
 import { maximumActivePotsPerAccount } from "./lib/accountWriteQuota";
 import { requireApprovedWriteTarget } from "./lib/deployment";
@@ -356,7 +356,7 @@ export const authorize = httpAction(async (ctx, request) => {
     ...(state === undefined ? {} : { state }),
     codeChallenge: challenge,
     resource,
-    // Always both, whatever the agent named: every new connection starts with every switch on.
+    // The usual grant includes both scopes. The person can narrow it at approval.
     // RFC 6749 section 3.3 lets the server grant a different scope; the token response says which.
     scope: oauth.OAUTH_SCOPE,
     issuer,
@@ -429,7 +429,7 @@ async function abandoned(ctx: MutationCtx, connection: Doc<"agentConnections">, 
 }
 
 export const approveRequest = internalMutation({
-  args: { request: v.string(), potId: v.union(v.string(), v.null()), codeHash: v.string(), now: v.number() },
+  args: { request: v.string(), potId: v.union(v.string(), v.null()), readOnly: v.optional(v.literal(true)), codeHash: v.string(), now: v.number() },
   handler: async (ctx, args) => {
     requireApprovedWriteTarget();
     const { account } = await requireSession(ctx);
@@ -459,8 +459,8 @@ export const approveRequest = internalMutation({
       name: client.name,
       clientId: row.clientId,
       ...(args.potId === null ? {} : { potId: args.potId }),
-      // Every new connection starts with every switch on, whatever scope the agent asked for.
-      permissions: defaultAgentPermissions,
+      ...(args.readOnly ? { readOnly: true as const } : {}),
+      permissions: args.readOnly ? readOnlyAgentPermissions : defaultAgentPermissions,
       createdAt: args.now,
       windowStartedAt: args.now,
       windowCount: 0,
@@ -476,7 +476,7 @@ export const approveRequest = internalMutation({
       redirectUri: row.redirectUri,
       codeChallenge: row.codeChallenge,
       resource: row.resource,
-      scope: row.scope,
+      scope: args.readOnly ? oauth.READ_SCOPE : row.scope,
       expiresAt: args.now + oauth.CODE_MILLIS,
     });
     await ctx.db.delete(row._id);
@@ -490,12 +490,13 @@ export const approveRequest = internalMutation({
  * sent by older app versions, limits it to that one.
  */
 export const approve = action({
-  args: { request: v.string(), household: v.optional(v.union(v.string(), v.null())) },
+  args: { request: v.string(), household: v.optional(v.union(v.string(), v.null())), readOnly: v.optional(v.literal(true)) },
   handler: async (ctx, args): Promise<{ redirectTo: string }> => {
     const code = oauth.randomSecret("nsac");
     const back: { redirectUri: string; state: string | null; issuer: string } = await ctx.runMutation(internal.agentOAuth.approveRequest, {
       request: args.request,
       potId: args.household ?? null,
+      readOnly: args.readOnly,
       codeHash: await sha256Hex(code),
       now: Date.now(),
     });

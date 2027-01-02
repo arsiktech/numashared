@@ -1,5 +1,5 @@
 // What a connected agent may change, one switch each (convex/agentAccess.ts setPermission). Reading
-// is always allowed. New connections start with every switch on; the server enforces them on the
+// is always allowed. Standard connections start with every switch on; the server enforces them on the
 // agent's next call. Nothing here can let an agent delete an account or a household, leave a
 // household or remove someone: no switch exists for that.
 

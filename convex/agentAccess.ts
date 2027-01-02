@@ -29,8 +29,8 @@ export type AgentSwitch = keyof AgentPermissions;
 export const defaultAgentPermissions: AgentPermissions = { addRecords: true, editRecords: true, manageHousehold: true };
 /** A connection made before writes existed: read-only until the person switches something on. */
 export const readOnlyAgentPermissions: AgentPermissions = { addRecords: false, editRecords: false, manageHousehold: false };
-export const permissionsOf = (row: Pick<Doc<"agentConnections">, "permissions">): AgentPermissions =>
-  row.permissions ?? readOnlyAgentPermissions;
+export const permissionsOf = (row: Pick<Doc<"agentConnections">, "permissions" | "readOnly">): AgentPermissions =>
+  row.readOnly ? readOnlyAgentPermissions : row.permissions ?? readOnlyAgentPermissions;
 
 export const maximumAgents = 5;
 /** Calls per agent per minute: generous for a conversation, low enough to stop a runaway loop. */
@@ -53,6 +53,7 @@ export const connect = mutation({
     keyHash: v.string(),
     keyHint: v.string(),
     potId: v.optional(v.string()),
+    readOnly: v.optional(v.literal(true)),
     permissions: v.optional(switchesValidator),
   },
   handler: async (ctx, args) => {
@@ -75,7 +76,8 @@ export const connect = mutation({
       keyHash: args.keyHash,
       keyHint: args.keyHint.slice(0, 12),
       ...(args.potId === undefined ? {} : { potId: args.potId }),
-      permissions: args.permissions ?? readOnlyAgentPermissions,
+      ...(args.readOnly ? { readOnly: true as const } : {}),
+      permissions: permissionsOf(args),
       createdAt: now,
       windowStartedAt: now,
       windowCount: 0,
@@ -101,6 +103,7 @@ export const listMine = query({
         kind: row.clientId === undefined ? "link" as const : "oauth" as const,
         hint: row.keyHint ?? null,
         potId: row.potId ?? null,
+        ...(row.readOnly ? { readOnly: true as const } : {}),
         permissions: permissionsOf(row),
         createdAt: row.createdAt,
         lastUsedAt: row.lastUsedAt ?? null,
@@ -152,6 +155,7 @@ export const setPermission = mutation({
     const { account } = await requireSession(ctx);
     const row = await ctx.db.get(args.id);
     if (!row || row.accountId !== account._id || row.revokedAt !== undefined) fail("AGENT_NOT_FOUND");
+    if (row.readOnly) fail("AGENT_READ_ONLY");
     const permissions = { ...permissionsOf(row), [args.permission]: args.allowed };
     await ctx.db.patch(args.id, { permissions });
     return { permissions };
@@ -230,7 +234,7 @@ export const recentActivity = query({
 });
 
 export type AgentAuth =
-  | { ok: true; accountId: Id<"accounts">; connectionId: Id<"agentConnections">; potId: string | null }
+  | { ok: true; accountId: Id<"accounts">; connectionId: Id<"agentConnections">; potId: string | null; readOnly: boolean }
   | { ok: false; reason: "unknown" | "expired" | "disconnected" | "account" | "limited" };
 
 /** The same account checks as requireSession: not being deleted, Apple authorization not revoked. */
@@ -277,7 +281,7 @@ export const authenticate = internalMutation({
       windowCount: fresh ? 1 : row.windowCount + 1,
       lastUsedAt: now,
     });
-    return { ok: true, accountId: row.accountId, connectionId: row._id, potId: row.potId ?? null };
+    return { ok: true, accountId: row.accountId, connectionId: row._id, potId: row.potId ?? null, readOnly: !!row.readOnly };
   },
 });
 
