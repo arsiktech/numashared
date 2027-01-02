@@ -85,6 +85,25 @@ describe('copy setup prompt', () => {
     expect(result).toEqual({ prompt: setupPrompt(URL_), copied: true });
   });
 
+  test('a read-only prompt requests a locked link and names only its four tools', async () => {
+    const connect = vi.fn(async () => ({ link: URL_ }));
+    const result = await copySetupPrompt({ connect, readOnly: true, copy: async () => false, now: 0 });
+    expect(connect).toHaveBeenCalledWith(expect.any(String), null, true);
+    expect(result.copied).toBe(false);
+    expect(result.prompt).toContain(URL_);
+    expect(result.prompt).toMatch(/read-only/i);
+    expect(result.prompt).toContain('Store it only in your MCP config');
+    for (const tool of ['list_households', 'list_members', 'get_balances', 'list_records']) expect(result.prompt).toContain(tool);
+    expect(result.prompt).not.toMatch(/add_expense|add_repayment|edit_record|void_record|rename_household|add_person|update_groups|create_invite|request_id|act as me/);
+  });
+
+  test('a refused read-only request never retries with the default permissions', async () => {
+    const connect = vi.fn(async () => { throw new Error('unsupported'); });
+    await expect(copySetupPrompt({ connect, readOnly: true, copy: async () => false, now: 0 })).rejects.toThrow('unsupported');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledWith(expect.any(String), null, true);
+  });
+
   test('starts the clipboard write before the connection answers, inside the tap', () => {
     let release!: (value: { link: string }) => void;
     const connect = () => new Promise<{ link: string }>((resolve) => { release = resolve; });
