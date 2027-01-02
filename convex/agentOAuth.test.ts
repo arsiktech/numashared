@@ -523,10 +523,11 @@ describe("Agent connection with OAuth (MCP authorization)", () => {
     const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } };
     const discover = await mcp(t, access, "server/discover", meta, { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" });
     expect(discover.status).toBe(200);
+    expect(discover.body.result).toMatchObject({ ttlMs: 0, cacheScope: "private" });
     expect(discover.body.result).toMatchObject({ resultType: "complete", supportedVersions: expect.arrayContaining(["2026-07-28", "2025-11-25"]) });
     const list = await mcp(t, access, "tools/list", meta, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" });
     expect(list.body.result).toMatchObject({ resultType: "complete", ttlMs: 0 });
-    expect(list.body.result.cacheScope).not.toBe("public");
+    expect(list.body.result.cacheScope).toBe("private");
     const tools = list.body.result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean } }>;
     expect(tools.filter((tool) => tool.name.startsWith("list_") || tool.name.startsWith("get_")).every((tool) => tool.annotations.readOnlyHint)).toBe(true);
     expect(tools.find((tool) => tool.name === "add_expense")?.annotations.readOnlyHint).toBe(false);
@@ -730,7 +731,13 @@ describe("OAuth scopes for writes", () => {
     expect(tokens.status).toBe(200);
     expect(tokens.body.scope).toBe("shared:read");
     const check = async (access: string) => {
+      const version = "2026-07-28";
+      const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": version } };
+      const modern = await mcp(t, access, "tools/list", meta, { "mcp-protocol-version": version, "mcp-method": "tools/list" });
+      expect(modern.body.result).toMatchObject({ cacheScope: "private", ttlMs: 0 });
       const list = await mcp(t, access, "tools/list");
+      expect(list.body.result).not.toHaveProperty("cacheScope");
+      expect(modern.body.result.tools).toEqual(list.body.result.tools);
       expect(list.body.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
         "get_balances", "list_households", "list_members", "list_records",
       ]);
