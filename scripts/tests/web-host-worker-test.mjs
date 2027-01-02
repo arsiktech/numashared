@@ -199,6 +199,40 @@ test("a backend that can't be reached gives a page to retry, not a crash or a se
   assert.match(await response.text(), /try again/);
 });
 
+test("a gateway's error gives the same page after one lookup, and the next try works", async () => {
+  for (const status of [500, 502, 503, 504, 522]) {
+    const calls = capture(new Response("Gateway Timeout", { status }));
+    const response = await worker.fetch(inviteForm(), inviteEnv);
+    const body = await response.text();
+    assert.equal(response.status, 503, String(status));
+    assert.match(body, /try again/);
+    assert.doesNotMatch(body, /Gateway/);
+    assert.match(response.headers.get("content-type"), /text\/html/);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(calls.length, 1, String(status));
+  }
+  capture(new Response("details", { status: 200 }));
+  const next = await worker.fetch(inviteForm(), inviteEnv);
+  assert.equal(next.status, 200);
+  assert.equal(await next.text(), "details");
+});
+
+test("opening an invite while the backend is down gives the same page; other pages are untouched", async () => {
+  const open = (path, method = "GET") => worker.fetch(new Request(`https://shared.numaworth.com${path}`, { method }), env);
+  globalThis.fetch = async () => { throw new TypeError("network"); };
+  const offline = await open("/join/TEST42");
+  assert.equal(offline.status, 503);
+  assert.match(await offline.text(), /try again/);
+  capture(new Response("Bad Gateway", { status: 502 }));
+  assert.match(await (await open("/join/TEST42")).text(), /try again/);
+  capture(new Response("Bad Gateway", { status: 502 }));
+  assert.equal(await (await open("/join/TEST42", "HEAD")).text(), "");
+  capture(new Response("Bad Gateway", { status: 502 }));
+  const privacy = await open("/privacy");
+  assert.equal(privacy.status, 502);
+  assert.equal(await privacy.text(), "Bad Gateway");
+});
+
 test("without the secret, or when the backend refuses it or is too old, the form goes to the backend itself", async () => {
   const unset = capture();
   const redirected = await worker.fetch(inviteForm(), env);

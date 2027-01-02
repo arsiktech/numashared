@@ -154,8 +154,11 @@ function inviteCodeBlock(visit: InviteVisit): string {
     : "";
 }
 
-function inviteHelp(visit: InviteVisit): string {
+function inviteHelp(configuration: InvitePageConfiguration, visit: InviteVisit): string {
   if (visit.device === "android") {
+    if (!configuration.webAppURL) {
+      return "<p class=\"help\">Joining on Android isn’t available right now. Open this link on an iPhone.</p>";
+    }
     return visit.code ? "<p class=\"help\">If you’re asked for a code in Join, type this one.</p>" : "";
   }
   return `<p class="help">Already installed? Tap the link again.<br>After installing, open the link again${visit.code ? " or type this code in Join" : ""}.</p>`;
@@ -169,7 +172,7 @@ function inviteHead(configuration: InvitePageConfiguration, visit: InviteVisit):
   const banner = appId && visit.device === "ios"
     ? `<meta name="apple-itunes-app" content="app-id=${appId}${visit.inviteURL ? `, app-argument=${escapeHTML(visit.inviteURL)}` : ""}">\n`
     : "";
-  return `${banner}<style>.code{margin:24px 0;padding:16px 20px;border:1px solid #ddd7ca;border-radius:16px;text-align:center}.code span{display:block;font-size:.9rem;color:#686258}.code strong{font-size:2.2rem;line-height:1.3;letter-spacing:.14em;margin-right:-.14em;-webkit-user-select:all;user-select:all}@media(max-width:480px){.actions .button{flex:1 1 100%;text-align:center}}@media(prefers-color-scheme:dark){.code{border-color:#454139}.code span{color:#bdb8ae}}</style>`;
+  return `${banner}<style>.code{margin:24px 0;padding:16px 20px;border:1px solid #ddd7ca;border-radius:16px;text-align:center}.code span{display:block;font-size:.9rem;color:#686258}.code strong{font-size:2.2rem;line-height:1.3;letter-spacing:.14em;margin-right:-.14em;white-space:nowrap;-webkit-user-select:all;user-select:all}@media(max-width:480px){.actions .button{flex:1 1 100%;text-align:center}}@media(max-width:380px){.code strong{font-size:8.4vw}}@media(prefers-color-scheme:dark){.code{border-color:#454139}.code span{color:#bdb8ae}}</style>`;
 }
 
 export function readPrivacyPageConfiguration(
@@ -320,7 +323,7 @@ ${inviteHead(configuration, visit)}`,
 <p>Someone invited you to a shared household. Details stay private until you choose to view them.</p>
 ${inviteCodeBlock(visit)}
 ${inviteActions(configuration, visit)}
-${inviteHelp(visit)}
+${inviteHelp(configuration, visit)}
 <form method="post"><button class="button secondary" type="submit">View invite details</button></form>`,
   });
 }
@@ -356,7 +359,7 @@ export function invitePreviewHTML(
     description: "Numa Shared invite status.",
     head: active ? inviteHead(configuration, visit) : undefined,
     body: `<h1>${escapeHTML(heading)}</h1><p>${escapeHTML(detail)}</p>
-${active ? `${inviteCodeBlock(visit)}\n${inviteActions(configuration, visit)}\n${inviteHelp(visit)}` : ""}`,
+${active ? `${inviteCodeBlock(visit)}\n${inviteActions(configuration, visit)}\n${inviteHelp(configuration, visit)}` : ""}`,
   });
 }
 

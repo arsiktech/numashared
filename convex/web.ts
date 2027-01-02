@@ -144,11 +144,11 @@ function credentialFromRequest(request: Request): InviteCredential | null {
   }
 }
 
-/** One spelling per origin: no default port, no trailing dot on the host. */
-function canonicalOrigin(value: string): string | undefined {
+/** The host of an address, without the trailing dot DNS allows; undefined if it isn't a real name. */
+function hostOf(value: string): string | undefined {
   try {
-    const url = new URL(value);
-    return `${url.protocol}//${url.hostname.replace(/\.$/, "")}${url.port ? `:${url.port}` : ""}`;
+    const host = new URL(value).hostname.replace(/\.$/, "");
+    return host.split(".").every(Boolean) ? host : undefined;
   } catch {
     return undefined;
   }
@@ -166,10 +166,12 @@ function inviteVisit(
   // The address the visitor sees: the Worker names it. Opened on the backend itself (the details
   // form can redirect here), the link still points at the branded address. The backend's own address
   // is never handed out: with no branded one configured there is no link, only the code.
-  const own = canonicalOrigin(siteOrigin(process.env));
+  const own = hostOf(siteOrigin(process.env));
   const branded = (value: string | null | undefined) => {
-    const candidate = canonicalOrigin(value ?? "");
-    return candidate === own ? undefined : candidate;
+    const host = hostOf(value ?? "");
+    if (!host || host === own) return undefined;
+    const { protocol, port } = new URL(value ?? "");
+    return `${protocol}//${host}${port ? `:${port}` : ""}`;
   };
   const listed = publicOrigins(process.env).map(branded);
   const named = branded(request.headers.get(PUBLIC_ORIGIN_HEADER));

@@ -403,6 +403,26 @@ describe("free-host web entry", () => {
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script)));
       expect(csp).toContain(`script-src 'sha256-${btoa(String.fromCharCode(...digest))}'`);
       expect(csp).not.toContain("script-src 'unsafe-inline'");
+
+      // Run the script as the page would: a tap copies the link, and a missing or refusing clipboard
+      // doesn't get in the way of it.
+      const tap = (navigator: unknown) => {
+        let onClick: (() => void) | undefined;
+        const button = {
+          dataset: { copy: /data-copy="([^"]*)"/.exec(body)![1] },
+          addEventListener: (type: string, listener: () => void) => { if (type === "click") onClick = listener; },
+        };
+        const page = { querySelector: (selector: string) => selector === "[data-copy]" ? button : null };
+        new Function("document", "navigator", script)(page, navigator);
+        onClick!.call(button);
+      };
+      const writeText = vi.fn(async () => {});
+      tap({ clipboard: { writeText } });
+      expect(writeText.mock.calls).toEqual([[invite]]);
+      expect(() => tap({})).not.toThrow();
+      const refused = vi.fn(async () => { throw new Error("NotAllowedError"); });
+      expect(() => tap({ clipboard: { writeText: refused } })).not.toThrow();
+      expect(refused).toHaveBeenCalledOnce();
     });
 
     test("Android gets the web app and no store", async () => {
@@ -413,9 +433,20 @@ describe("free-host web entry", () => {
       expect(csp).not.toContain("script-src");
     });
 
+    test("Android without a web app is not sent to a Join screen it can't reach", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      const { body } = await landing("android", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([]);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("Joining on Android isn’t available right now. Open this link on an iPhone.");
+      expect(body).not.toContain("in Join");
+    });
+
     test("a desktop gets the web app first and the App Store second", async () => {
       const { body, csp } = await landing("desktop", `/join/${token}?code=TEST42`);
       expect(buttons(body)).toEqual([["button", "Open in your browser"], ["button secondary", "Download on the App Store"]]);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("After installing, open the link again or type this code in Join.");
       expect(csp).not.toContain("script-src");
     });
 
@@ -463,6 +494,10 @@ describe("free-host web entry", () => {
         "https://steady-otter-123.convex.site:443",
         "https://steady-otter-123.convex.site:0443",
         "https://steady-otter-123.convex.site.",
+        "https://steady-otter-123.convex.site..",
+        "https://steady-otter-123.convex.site:8443",
+        // Not the backend, but no address at all.
+        "https://.",
       ]) {
         vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
         vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", spelling);
@@ -532,6 +567,25 @@ describe("free-host web entry", () => {
     // The public route ignores a forwarded IP, even with the secret: changing it buys no more tries.
     for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp(`198.51.100.${attempt}`, secret, "/join/")).toBe(200);
     expect(await lookUp("198.51.100.99", secret, "/join/")).toBe(429);
+  });
+
+  test("the web host's lookups of one code are limited across visitors, and a refused proof uses none", async () => {
+    const secret = "made-up-proxy-secret-0123456789abcdef";
+    vi.stubEnv("NUMA_SHARED_INVITE_PROXY_SECRET", secret);
+    const t = convexTest(schema, modules);
+    await seedInvite(t, { code: "HOT123", kind: "potLink" });
+    const lookUp = async (visitor: number, presented = secret) => (await t.fetch("/proxied-join/HOT123", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "x-numa-client-ip": `203.0.113.${visitor}`,
+        "x-numa-invite-proxy-secret": presented,
+      },
+    })).status;
+
+    for (let attempt = 0; attempt < 25; attempt += 1) expect(await lookUp(1, "wrong")).toBe(403);
+    for (let visitor = 1; visitor <= 10; visitor += 1) expect(await lookUp(visitor)).toBe(200);
+    expect(await lookUp(11)).toBe(429);
   });
 
   test("the web app's origin, and only it, may call the endpoints it uses", async () => {

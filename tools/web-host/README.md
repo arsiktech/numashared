@@ -7,7 +7,7 @@ A Cloudflare Worker that puts Numa Shared under its own address:
 | `/app/…` | The web app (an Expo web export of `app/`, served as a single-page app). Sent with `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so no other site can frame it (the Connect page must not be overlaid). When `FEEDBACK_URL` is set, that origin is added to `connect-src`. |
 | `/`, `/alternatives/splitwise/`, `/free-tools/split-calculator/`, `/changelog/`, `/sitemap.xml`, `/assets/…`, `/privacy`, `/support`, `/terms`, `/join/<token>`, `/.well-known/apple-app-site-association` | Fetched from the backend and served here, so the address stays branded. |
 | `/mcp`, `/mcp/…`, `/.well-known/oauth-protected-resource[/mcp]` | Passed through to the backend (method, body and `Authorization` kept), with `x-numa-public-origin` naming this origin. AI agents connect here. |
-| `POST /join/<token>` (an invite's details) | With `NUMA_SHARED_INVITE_PROXY_SECRET` set here and on the backend: looked up through the Worker, so the address stays branded, with the visitor's IP passed along for the backend's per-IP limit. Otherwise `307` to the backend. |
+| `POST /join/<token>` (an invite's details) | With `NUMA_SHARED_INVITE_PROXY_SECRET` set here and on the backend: looked up through the Worker, so the address stays branded, with the visitor's IP passed along for the backend's per-IP limit. Otherwise `307` to the backend. If the backend is down, opening an invite or its details gives a page to try again. |
 | any other page a browser opens | A small "page not found" with links home and to the app. |
 | `/auth/…`, `/app-config`, `/card-sync/…`, any other POST | `307` to the backend, so its rate limits see each person's own IP. |
 

@@ -23,12 +23,22 @@
 const BACKEND = 'https://adept-camel-457.convex.site';
 // Read by apps and scripts, never by a person in a browser: these go to the backend like a POST.
 const API = [/^\/auth\//, /^\/app-config$/, /^\/card-sync\//];
-const NOT_FOUND = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Page not found · Numa Shared</title><style>:root{color-scheme:light dark}body{margin:0;font:17px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#fbfaf6;color:#1e2420}
+const messagePage = (title, heading, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · Numa Shared</title><style>:root{color-scheme:light dark}body{margin:0;font:17px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#fbfaf6;color:#1e2420}
 main{max-width:34rem;margin:0 auto;padding:18vh 22px 48px}h1{font-size:2rem;line-height:1.15;margin:0 0 .6rem}p{color:#595d56;margin:0 0 1.4rem}
 a{display:inline-block;padding:12px 0;margin-right:1.4rem;color:#1e2420;font-weight:650}
 @media (prefers-color-scheme:dark){body{background:#121512;color:#eef0e6}p{color:#adb1a6}a{color:#eef0e6}}</style></head>
-<body><main><h1>This page doesn’t exist</h1><p>The link may be old or mistyped.</p><a href="/">Numa Shared home</a><a href="/app/">Open the app</a></main></body></html>`;
+<body><main><h1>${heading}</h1>${body}</main></body></html>`;
+const NOT_FOUND = messagePage('Page not found', 'This page doesn’t exist', '<p>The link may be old or mistyped.</p><a href="/">Numa Shared home</a><a href="/app/">Open the app</a>');
+// The empty link opens this same invite address again, as a fresh visit.
+const INVITE_UNAVAILABLE = messagePage('Invite not loaded', 'Couldn’t load the invite', '<p>Please try again in a moment.</p><a href="">Try again</a>');
+const MESSAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
 const PROXIED = [/^\/mcp(\/.*)?$/, /^\/\.well-known\/oauth-protected-resource(\/mcp)?$/, /^\/card-sync\/spends$/, /^\/pro\/balances$/];
 const PROXY_HEADERS = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'origin', 'access-control-request-method', 'access-control-request-headers'];
 const INVITE = /^\/join\/[^/]+$/;
@@ -67,25 +77,31 @@ function pageHeaders(request, pathname) {
   return headers;
 }
 
+/**
+ * Fetches an invite page once. If the backend can't be reached, or it or a gateway in front of it
+ * answers with a server error, the visitor gets a page to try again. It is not tried again here: the
+ * backend may already have counted this one. Its own only 5xx is a bare "configuration unavailable",
+ * which says nothing a visitor can use.
+ */
+async function fetchInvite(target, init) {
+  const upstream = await fetch(target, init).catch(() => null);
+  if (upstream && upstream.status < 500) return upstream;
+  return new Response(init.method === 'HEAD' ? null : INVITE_UNAVAILABLE, {
+    status: 503,
+    headers: { ...MESSAGE_HEADERS, 'Cache-Control': 'no-store' },
+  });
+}
+
 /** The invite's details from the backend, or null when it must see the visitor itself. */
 async function inviteDetails(request, env, url) {
   const secret = env?.NUMA_SHARED_INVITE_PROXY_SECRET;
   const ip = request.headers.get('CF-Connecting-IP');
   if (!secret || !ip) return null;
-  let upstream;
-  try {
-    upstream = await fetch(`${BACKEND}/proxied-join/${url.pathname.slice('/join/'.length)}${url.search}`, {
-      method: 'POST',
-      headers: { ...pageHeaders(request, url.pathname), 'x-numa-invite-proxy-secret': secret, 'x-numa-client-ip': ip },
-      redirect: 'manual',
-    });
-  } catch {
-    // Not a redirect: the backend may already have counted this try.
-    return new Response('Couldn’t load the invite. Please try again.', {
-      status: 503,
-      headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
-    });
-  }
+  const upstream = await fetchInvite(`${BACKEND}/proxied-join/${url.pathname.slice('/join/'.length)}${url.search}`, {
+    method: 'POST',
+    headers: { ...pageHeaders(request, url.pathname), 'x-numa-invite-proxy-secret': secret, 'x-numa-client-ip': ip },
+    redirect: 'manual',
+  });
   if (upstream.status === 403 || upstream.status === 404) return null;
   const headers = new Headers(upstream.headers);
   headers.delete('set-cookie');
@@ -139,7 +155,8 @@ export default {
     if (bare && bare !== url.pathname && PAGES.some((p) => p.test(bare))) return Response.redirect(`${url.origin}${bare}${url.search}`, 301);
     const target = `${BACKEND}${url.pathname}${url.search}`;
     if ((request.method === 'GET' || request.method === 'HEAD') && PAGES.some((p) => p.test(url.pathname))) {
-      const upstream = await fetch(target, { method: request.method, headers: pageHeaders(request, url.pathname), redirect: 'manual' });
+      const load = INVITE.test(url.pathname) ? fetchInvite : fetch;
+      const upstream = await load(target, { method: request.method, headers: pageHeaders(request, url.pathname), redirect: 'manual' });
       const headers = new Headers(upstream.headers);
       headers.delete('set-cookie');
       // Submitting the invite page's POST form may redirect (307) to the backend; CSP3 enforces
@@ -153,13 +170,7 @@ export default {
     if ((request.method === 'GET' || request.method === 'HEAD') && !API.some((p) => p.test(url.pathname))) {
       return new Response(request.method === 'HEAD' ? null : NOT_FOUND, {
         status: 404,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-          'X-Content-Type-Options': 'nosniff',
-          'X-Frame-Options': 'DENY',
-          'Referrer-Policy': 'no-referrer',
-        },
+        headers: MESSAGE_HEADERS,
       });
     }
     if (request.method === 'POST' && INVITE.test(url.pathname)) {
