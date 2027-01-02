@@ -457,6 +457,35 @@ describe("free-host web entry", () => {
       expect(unbranded).not.toMatch(/app-argument|data-copy|127\.0\.0\.1/);
     });
 
+    test("the backend's address is recognised however it is spelled in the settings", async () => {
+      vi.stubEnv("CONVEX_SITE_URL", "https://steady-otter-123.convex.site");
+      for (const spelling of [
+        "https://steady-otter-123.convex.site:443",
+        "https://steady-otter-123.convex.site:0443",
+        "https://steady-otter-123.convex.site.",
+      ]) {
+        vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", spelling);
+        const page = async () => await (await convexTest(schema, modules).fetch("/join/TEST42", {
+          headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": spelling },
+        })).text();
+        const alone = await page();
+        expect(alone, spelling).toContain('content="app-id=6790012321"');
+        expect(alone, spelling).not.toMatch(/app-argument|data-copy|steady-otter/);
+
+        // A public address listed after it is still the one handed out.
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", `${spelling},https://shared.example.com:443`);
+        const listed = await page();
+        expect(listed, spelling).toContain('data-copy="https://shared.example.com/join/TEST42"');
+        expect(listed, spelling).not.toContain("steady-otter");
+
+        // Nor does the web app's setting let it through.
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "");
+        vi.stubEnv("NUMA_SHARED_WEB_APP_URL", `${spelling}/app`);
+        expect(await page(), spelling).not.toMatch(/app-argument|data-copy/);
+      }
+    });
+
     test("a code-only link keeps its code all the way into the web app", async () => {
       const { body } = await landing("iphone", "/join/test-42");
       expect(body).toContain('href="https://shared.example.com/app/join?code=TEST42"');

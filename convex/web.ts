@@ -144,6 +144,16 @@ function credentialFromRequest(request: Request): InviteCredential | null {
   }
 }
 
+/** One spelling per origin: no default port, no trailing dot on the host. */
+function canonicalOrigin(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.hostname.replace(/\.$/, "")}${url.port ? `:${url.port}` : ""}`;
+  } catch {
+    return undefined;
+  }
+}
+
 function inviteVisit(
   request: Request,
   credential: InviteCredential | null,
@@ -156,11 +166,16 @@ function inviteVisit(
   // The address the visitor sees: the Worker names it. Opened on the backend itself (the details
   // form can redirect here), the link still points at the branded address. The backend's own address
   // is never handed out: with no branded one configured there is no link, only the code.
-  const branded = publicOrigins(process.env).filter((listed) => listed !== siteOrigin(process.env));
-  const named = request.headers.get(PUBLIC_ORIGIN_HEADER);
-  const origin = named && branded.includes(named)
+  const own = canonicalOrigin(siteOrigin(process.env));
+  const branded = (value: string | null | undefined) => {
+    const candidate = canonicalOrigin(value ?? "");
+    return candidate === own ? undefined : candidate;
+  };
+  const listed = publicOrigins(process.env).map(branded);
+  const named = branded(request.headers.get(PUBLIC_ORIGIN_HEADER));
+  const origin = named && listed.includes(named)
     ? named
-    : webAppURL ? new URL(webAppURL).origin : branded[0];
+    : branded(webAppURL) ?? listed.find(Boolean);
   let inviteURL: string | undefined;
   if (!origin) inviteURL = undefined;
   else if (credential?.kind === "code") inviteURL = `${origin}/join/${credential.value}`;
