@@ -2,17 +2,18 @@
 // back into it on close; dragging it down anywhere (or pulling down a list inside it that is already
 // at its top) slides it away. On a desk the Add sheet becomes a
 // popover that grows from the same orb. Reduce Motion replaces both with a short fade.
-import { createContext, Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
-import { Gesture, GestureDetector, type NativeGesture } from 'react-native-gesture-handler';
-import Animated, { Easing, makeMutable, runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, interpolate, type SharedValue } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { Easing, makeMutable, runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, interpolate } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
-import type { Origin } from '@/store/ui';
+import { isTopSheet, type OpenSheet } from '@/store/ui';
 import { useTheme } from './theme';
 import { haptic } from './primitives';
 import { alpha, fonts, isWeb } from './tokens';
 import { escapeSheet, ownsSheetFocus, takeSheetFocus } from './sheet-focus';
+import { SheetContext as Ctx, useSheet } from './sheet-context';
 
 /**
  * How far a phone sheet covers the screen, 0 to 1. The app shell shrinks the screen behind by it,
@@ -20,9 +21,7 @@ import { escapeSheet, ownsSheetFocus, takeSheetFocus } from './sheet-focus';
  */
 export const sheetBackdrop = makeMutable(0);
 
-type SheetCtx = { close: (how?: 'down' | 'done') => void; escape: () => void; scroll?: { native: NativeGesture; y: SharedValue<number> } };
-const Ctx = createContext<SheetCtx>({ close: () => {}, escape: () => {} });
-export const useSheet = () => useContext(Ctx);
+export { useSheet };
 
 /**
  * A vertical list inside a sheet. Scrolled to its top, pulling it further down drags the whole sheet
@@ -41,8 +40,8 @@ export function SheetScrollView(props: ScrollViewProps) {
 
 export { saveGuard } from './saveGuard';
 
-export function Sheet({ origin, onClosed, children, background, height = 'full', popover, washTo, label }: {
-  origin?: Origin; onClosed: () => void; children: ReactNode; background?: string;
+export function Sheet({ spec: { key, origin }, onClosed, children, background, height = 'full', popover, washTo, label }: {
+  spec: OpenSheet; onClosed: () => void; children: ReactNode; background?: string;
   /** 'full' covers the screen below the status area; 'auto' hugs its content at the bottom. */
   height?: 'full' | 'auto';
   /** Desk layout: render as a 420 pt popover anchored under the origin. */
@@ -57,6 +56,8 @@ export function Sheet({ origin, onClosed, children, background, height = 'full',
   const drag = useSharedValue(0);
   const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening');
   const closing = useRef(false);
+  // Read at dispatch time, including callbacks held across an animated panel remount.
+  const canAct = useCallback(() => !closing.current && isTopSheet(key), [key]);
   const focusRoot = useRef<View>(null);
   const [focusReturn] = useState(() => isWeb && typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null);
   const washId = `wash${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -179,7 +180,7 @@ export function Sheet({ origin, onClosed, children, background, height = 'full',
       // its content. Equal insets plus auto margins already center it under the max width.
       maxWidth: isWeb ? 560 : undefined, marginHorizontal: 'auto' as never };
 
-  const ctx = useMemo<SheetCtx>(() => ({ close, escape, scroll: popover ? undefined : { native, y: scrollY } }), [close, escape, popover, native, scrollY]);
+  const ctx = useMemo(() => ({ close, escape, canAct, scroll: popover ? undefined : { native, y: scrollY } }), [close, escape, canAct, popover, native, scrollY]);
   const panel = (
     // While it closes the sheet takes no more input, so a second tap can't act twice.
     <GestureDetector gesture={pan}>

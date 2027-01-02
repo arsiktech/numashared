@@ -10,6 +10,8 @@ import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop, Circle as SvgCir
 import { fonts, orb, radius, alpha, isWeb, type GroupTone } from './tokens';
 import { TEXT_CAP } from './textScale';
 import { useTheme } from './theme';
+import { webPressProps } from './webPress';
+import { useSheet } from './sheet-context';
 import { Plus } from './icons';
 
 export const haptic = {
@@ -29,14 +31,27 @@ export function T({ style, ...p }: TextProps & { style?: StyleProp<TextStyle>; d
 
 // ---------- pressables ----------
 
-type PressProps = Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; children?: ReactNode; noScale?: boolean };
+// An opener can regain its own focus. Only a fallback can stand in for another control.
+type SheetReturn = 'opener' | 'fallback' | 'skip';
+const returnMarkers = {
+  opener: { 'sheet-return': 'opener' },
+  fallback: { 'sheet-return': 'true' },
+  skip: { 'sheet-no-return': 'true' },
+};
+type PressProps = Omit<PressableProps, 'style'> & {
+  style?: StyleProp<ViewStyle>; children?: ReactNode; noScale?: boolean; sheetReturn?: SheetReturn;
+};
 
-export const Press = forwardRef<View, PressProps>(function Press({ style, noScale, children, ...p }, ref) {
+export const Press = forwardRef<View, PressProps>(function Press({ style, noScale, children, onPress, sheetReturn, ...p }, ref) {
+  const { canAct } = useSheet();
   return (
     <Pressable
       ref={ref}
       accessibilityRole={p.accessibilityRole ?? 'button'}
+      {...(isWeb ? webPressProps(p) : {})}
       {...p}
+      {...(isWeb && sheetReturn ? { dataSet: returnMarkers[sheetReturn] } : {})}
+      onPress={onPress && ((event) => { if (canAct()) onPress(event); })}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         style,
         pressed && !noScale ? { transform: [{ scale: 0.96 }] } : null,
@@ -48,13 +63,13 @@ export const Press = forwardRef<View, PressProps>(function Press({ style, noScal
   );
 });
 
-export function Pill({ label, onPress, light, icon, style, textStyle, accessibilityLabel, small }: {
+export function Pill({ label, onPress, light, icon, style, textStyle, accessibilityLabel, small, sheetReturn }: {
   label: string; onPress?: () => void; light?: boolean; icon?: ReactNode; style?: StyleProp<ViewStyle>;
-  textStyle?: StyleProp<TextStyle>; accessibilityLabel?: string; small?: boolean;
+  textStyle?: StyleProp<TextStyle>; accessibilityLabel?: string; small?: boolean; sheetReturn?: SheetReturn;
 }) {
   const { c } = useTheme();
   return (
-    <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label}
+    <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} sheetReturn={sheetReturn}
       style={[s.pill, { minHeight: small ? 40 : 44, backgroundColor: light ? c.chip : c.ink }, style]}>
       {icon}
       <T style={[{ fontFamily: fonts.semibold, fontSize: 16, color: light ? c.ink : c.bg }, textStyle]}>{label}</T>
@@ -62,9 +77,9 @@ export function Pill({ label, onPress, light, icon, style, textStyle, accessibil
   );
 }
 
-export function CTA({ label, onPress, variant = 'primary', disabled, icon, accessibilityLabel, right, style }: {
+export function CTA({ label, onPress, variant = 'primary', disabled, icon, accessibilityLabel, right, style, sheetReturn }: {
   label: string; onPress?: () => void; variant?: 'primary' | 'add' | 'second' | 'danger' | 'apple' | 'google';
-  disabled?: boolean; icon?: ReactNode; accessibilityLabel?: string; right?: ReactNode; style?: StyleProp<ViewStyle>;
+  disabled?: boolean; icon?: ReactNode; accessibilityLabel?: string; right?: ReactNode; style?: StyleProp<ViewStyle>; sheetReturn?: SheetReturn;
 }) {
   const { c } = useTheme();
   const addGradId = `addg${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -75,7 +90,7 @@ export function CTA({ label, onPress, variant = 'primary', disabled, icon, acces
     primary: c.bg, add: orb.ctaInk, second: c.ink, danger: c.dark ? c.bg : '#FFFFFF', apple: '#FFFFFF', google: '#1F1F1F',
   }[variant];
   return (
-    <Press onPress={disabled ? undefined : onPress} disabled={disabled}
+    <Press onPress={disabled ? undefined : onPress} disabled={disabled} sheetReturn={variant === 'danger' ? 'skip' : sheetReturn}
       accessibilityState={{ disabled: !!disabled }} accessibilityLabel={accessibilityLabel ?? label}
       style={[s.cta, { backgroundColor: bg }, variant === 'google' && !disabled ? { borderWidth: 1, borderColor: '#747775' } : null,
         variant === 'add' && !disabled ? s.ctaAddShadow : null, style]}>
@@ -154,7 +169,7 @@ export function TChip({ label, amount, on, onPress, tone, leading, accessibility
   leading?: ReactNode; accessibilityLabel?: string;
 }) {
   return (
-    <Press onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: !!on }}
+    <Press onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }}
       accessibilityLabel={accessibilityLabel ?? (amount ? `${label}, ${amount}` : label)} style={s.target}>
       <View style={[s.tchip, { minHeight: 36, paddingHorizontal: 14, backgroundColor: on ? tone.ink : alpha(tone.ink, 0.09) }]}>
         {leading}
@@ -169,7 +184,7 @@ export function TChip({ label, amount, on, onPress, tone, leading, accessibility
 export function Chip({ label, on, onPress, leading }: { label: string; on?: boolean; onPress?: () => void; leading?: ReactNode }) {
   const { c } = useTheme();
   return (
-    <Press onPress={onPress} accessibilityState={{ selected: !!on }} accessibilityLabel={label} style={s.target}>
+    <Press onPress={onPress} accessibilityState={{ selected: on }} accessibilityLabel={label} style={s.target}>
       <View style={[s.chip, { borderRadius: 18, backgroundColor: on ? c.ink : c.chip }]}>
         {leading}
         <T style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: on ? c.bg : c.ink }}>{label}</T>

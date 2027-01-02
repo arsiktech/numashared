@@ -6,7 +6,7 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { applyKey, currencyDigits, formatMoney, isPlural, parseInput, type Key } from '@/core';
 import type { ID } from '@/core/types';
 import { setOpeningBalance, yourGroup } from '@/store/store';
-import { showToast } from '@/store/ui';
+import { isScreenCovered, showToast } from '@/store/ui';
 import { CTA, haptic, Press, T, TextButton } from '@/ui/primitives';
 import { BigAmount, Keypad } from '@/ui/money-ui';
 import { useTheme } from '@/ui/theme';
@@ -31,6 +31,7 @@ export default function Opening() {
   useEffect(() => {
     if (!isWeb || !yes) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isScreenCovered()) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
       const k = e.key === 'Backspace' ? 'back' : e.key === ',' ? '.' : e.key;
@@ -125,7 +126,7 @@ export default function Opening() {
 
   const footer = yes ? (
     <View style={{ gap: 4, alignItems: 'stretch' }}>
-      <CTA label={saving ? 'Saving…' : cents > 0 ? `Start at ${formatMoney(cents, currency)}` : 'Type an amount'} disabled={cents <= 0 || saving} onPress={save} />
+      <CTA sheetReturn="skip" label={saving ? 'Saving…' : cents > 0 ? `Start at ${formatMoney(cents, currency)}` : 'Type an amount'} disabled={cents <= 0 || saving} onPress={save} />
       <TextButton label="Skip, start at zero" bold onPress={finish} style={{ alignSelf: 'center' }} />
     </View>
   ) : <CTA label="Start at zero" onPress={finish} />;

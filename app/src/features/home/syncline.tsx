@@ -68,7 +68,7 @@ export function SyncLine() {
     <View>
       {onPress ? <Press noScale onPress={onPress} accessibilityLabel={a11y} style={{ minHeight: 44, justifyContent: 'center' }}>{line}</Press> : line}
       {rejected.length ? (
-        <Press noScale accessibilityLabel={`${rejected.length} change${rejected.length > 1 ? 's' : ''} couldn’t be saved. Dismiss`}
+        <Press noScale sheetReturn="skip" accessibilityLabel={`${rejected.length} change${rejected.length > 1 ? 's' : ''} couldn’t be saved. Dismiss`}
           onPress={() => putHousehold({ ...h, sync: { ...h.sync!, rejected: [] } })}
           style={{ marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: c.warnBg, gap: 2 }}>
           <T style={{ fontFamily: fonts.semibold, fontSize: 14, color: c.warnInk }}>
