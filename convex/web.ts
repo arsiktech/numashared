@@ -1,10 +1,11 @@
 import { anyApi } from "convex/server";
 import { v } from "convex/values";
 
-import { httpAction, internalQuery } from "./_generated/server";
+import { httpAction, internalQuery, type ActionCtx } from "./_generated/server";
 import { requireApprovedWriteTarget } from "./lib/deployment";
 import {
   consumePrivacySafeRateLimits,
+  proxiedRequestSource,
   trustedRequestSource,
 } from "./lib/httpRateLimit";
 import {
@@ -17,10 +18,13 @@ import {
   readInviteTicketSecret,
 } from "./lib/inviteTicket";
 import { sha256Hex } from "./lib/hash";
+import { PUBLIC_ORIGIN_HEADER, publicOrigins, siteOrigin } from "./lib/oauth";
 import {
   aasaDocument,
   genericInviteHTML,
   homeAsset,
+  inviteCopyScript,
+  inviteDevice,
   invitePreviewHTML,
   marketingHTML,
   privacyHTML,
@@ -30,6 +34,7 @@ import {
   readSupportPageConfiguration,
   supportHTML,
   termsHTML,
+  type InviteVisit,
   type PublicInvitePreview,
 } from "./lib/webContent";
 import { sitemapXML, subpageTemplates } from "./lib/homePage.generated";
@@ -46,6 +51,9 @@ type StoredInvitePreview =
     expiresAt: number;
     minimumReaderSchemaVersion: number;
   };
+
+/** Where the shared.numaworth.com Worker looks an invite up for a visitor (see inviteResolveProxied). */
+export const PROXIED_INVITE_PREFIX = "/proxied-join/";
 
 type InviteCredential =
   | { kind: "code"; value: string; displayCode: string }
@@ -98,6 +106,20 @@ function htmlResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: htmlSecurityHeaders });
 }
 
+/** An invite page. Only when it carries the copy script does its policy allow one: that exact script. */
+async function inviteResponse(body: string): Promise<Response> {
+  const response = htmlResponse(body);
+  if (body.includes("<script>")) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteCopyScript));
+    const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    response.headers.set(
+      "Content-Security-Policy",
+      `${htmlSecurityHeaders["Content-Security-Policy"]}; script-src 'sha256-${hash}'`,
+    );
+  }
+  return response;
+}
+
 function wantsJSON(request: Request): boolean {
   return request.headers.get("accept")?.toLowerCase().includes("application/json")
     ?? false;
@@ -105,7 +127,8 @@ function wantsJSON(request: Request): boolean {
 
 function credentialFromRequest(request: Request): InviteCredential | null {
   const url = new URL(request.url);
-  const encoded = url.pathname.slice("/join/".length);
+  const prefix = url.pathname.startsWith(PROXIED_INVITE_PREFIX) ? PROXIED_INVITE_PREFIX : "/join/";
+  const encoded = url.pathname.slice(prefix.length);
   if (encoded.length === 0 || encoded.length > 1_536 || encoded.includes("/")) {
     return null;
   }
@@ -119,6 +142,47 @@ function credentialFromRequest(request: Request): InviteCredential | null {
   } catch {
     return null;
   }
+}
+
+/** The host of an address, without the trailing dot DNS allows; undefined if it isn't a real name. */
+function hostOf(value: string): string | undefined {
+  try {
+    const host = new URL(value).hostname.replace(/\.$/, "");
+    return host.split(".").every(Boolean) ? host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function inviteVisit(
+  request: Request,
+  credential: InviteCredential | null,
+  webAppURL: string | undefined,
+): InviteVisit {
+  const url = new URL(request.url);
+  const code = credential?.displayCode
+    ?? normalizeInviteCode(url.searchParams.get("code") ?? "")
+    ?? undefined;
+  // The address the visitor sees: the Worker names it. Opened on the backend itself (the details
+  // form can redirect here), the link still points at the branded address. The backend's own address
+  // is never handed out: with no branded one configured there is no link, only the code.
+  const own = hostOf(siteOrigin(process.env));
+  const branded = (value: string | null | undefined) => {
+    const host = hostOf(value ?? "");
+    if (!host || host === own) return undefined;
+    const { protocol, port } = new URL(value ?? "");
+    return `${protocol}//${host}${port ? `:${port}` : ""}`;
+  };
+  const listed = publicOrigins(process.env).map(branded);
+  const named = branded(request.headers.get(PUBLIC_ORIGIN_HEADER));
+  const origin = named && listed.includes(named)
+    ? named
+    : branded(webAppURL) ?? listed.find(Boolean);
+  let inviteURL: string | undefined;
+  if (!origin) inviteURL = undefined;
+  else if (credential?.kind === "code") inviteURL = `${origin}/join/${credential.value}`;
+  else if (credential && code) inviteURL = `${origin}/join/${credential.value}?code=${code}`;
+  return { device: inviteDevice(request.headers.get("user-agent")), code, inviteURL };
 }
 
 export const invitePreviewByCredentialHash = internalQuery({
@@ -248,23 +312,30 @@ export const marketingAsset = httpAction(async (_ctx, request) => {
 
 export const inviteLanding = httpAction(async (_ctx, request) => {
   try {
-    // The code in the link only pre-fills the web app's Join screen; it reveals nothing by itself.
-    const code = new URL(request.url).searchParams.get("code");
-    return htmlResponse(genericInviteHTML(readInvitePageConfiguration(process.env),
-      code ? normalizeInviteCode(code) ?? undefined : undefined));
+    // The code comes from the link itself (/join/<token>?code=<CODE> or /join/<CODE>); showing it
+    // back looks nothing up and reveals nothing new.
+    const configuration = readInvitePageConfiguration(process.env);
+    return await inviteResponse(genericInviteHTML(
+      configuration,
+      inviteVisit(request, credentialFromRequest(request), configuration.webAppURL),
+    ));
   } catch {
     return unavailableResponse();
   }
 });
 
-export const inviteResolve = httpAction(async (ctx, request) => {
+async function resolveInvite(
+  ctx: ActionCtx,
+  request: Request,
+  readSource: () => Promise<string>,
+): Promise<Response> {
   const asJSON = wantsJSON(request);
   try {
     requireApprovedWriteTarget();
     const now = Date.now();
     const credential = credentialFromRequest(request);
     const secret = readInviteTicketSecret(process.env);
-    const source = await trustedRequestSource(ctx, request);
+    const source = await readSource();
     const rateLimit = await consumePrivacySafeRateLimits(ctx, secret, [
       {
         namespace: "invite-preview-source",
@@ -315,10 +386,11 @@ export const inviteResolve = httpAction(async (ctx, request) => {
     }
     if (preview.status !== "active") {
       if (asJSON) return jsonResponse(preview);
-      return htmlResponse(invitePreviewHTML(
+      const configuration = readInvitePageConfiguration(process.env);
+      return await inviteResponse(invitePreviewHTML(
         preview,
-        readInvitePageConfiguration(process.env),
-        credential?.displayCode ?? undefined,
+        configuration,
+        inviteVisit(request, credential, configuration.webAppURL),
       ));
     }
 
@@ -329,10 +401,11 @@ export const inviteResolve = httpAction(async (ctx, request) => {
       expiresAt: preview.expiresAt,
     };
     if (!asJSON) {
-      return htmlResponse(invitePreviewHTML(
+      const configuration = readInvitePageConfiguration(process.env);
+      return await inviteResponse(invitePreviewHTML(
         publicPreview,
-        readInvitePageConfiguration(process.env),
-        credential?.displayCode ?? undefined,
+        configuration,
+        inviteVisit(request, credential, configuration.webAppURL),
       ));
     }
     return jsonResponse({
@@ -343,6 +416,20 @@ export const inviteResolve = httpAction(async (ctx, request) => {
   } catch {
     return unavailableResponse();
   }
+}
+
+export const inviteResolve = httpAction(async (ctx, request) =>
+  await resolveInvite(ctx, request, () => trustedRequestSource(ctx, request)));
+
+/**
+ * The same lookup for the Worker, counted against the visitor it names. It has its own address so
+ * that a backend without it (an older deploy or a rollback) answers 404 instead of counting every
+ * visitor as the Worker. On 403 or 404 the Worker sends the visitor to /join/ here directly.
+ */
+export const inviteResolveProxied = httpAction(async (ctx, request) => {
+  const source = proxiedRequestSource(request);
+  if (source === null) return jsonResponse({ status: "proxyNotVerified" }, 403);
+  return await resolveInvite(ctx, request, async () => source);
 });
 
 export const privacy = httpAction(async () => {

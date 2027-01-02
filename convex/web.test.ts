@@ -355,7 +355,7 @@ describe("free-host web entry", () => {
     expect(body).not.toContain("Casa Mar");
 
     // A code that isn't one is left out of the link rather than echoed.
-    expect(await (await t.fetch("/join/abc-123?code=%3Cb%3E")).text()).toContain('href="https://shared.example.com/app/join">');
+    expect(await (await t.fetch(`/join/${"a".repeat(32)}?code=%3Cb%3E`)).text()).toContain('href="https://shared.example.com/app/join">');
 
     vi.stubEnv("NUMA_SHARED_TESTFLIGHT_URL", "https://example.com/join/AbCd1234");
     expect((await t.fetch("/join/abc-123")).status).toBe(503);
@@ -369,6 +369,223 @@ describe("free-host web entry", () => {
     const body = await (await t.fetch("/join/abc-123")).text();
     expect(body).toContain('href="https://apps.apple.com/app/id1234567890">Download on the App Store');
     expect(body).not.toContain("testflight.apple.com");
+  });
+
+  describe("invite pages by device", () => {
+    const userAgents = {
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1",
+      android: "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36",
+      desktop: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36",
+    };
+    const token = "device-link-token-0123456789abcdef01234567";
+    const landing = async (device: keyof typeof userAgents, path: string) => {
+      const response = await convexTest(schema, modules).fetch(path, { headers: { "User-Agent": userAgents[device] } });
+      return { csp: response.headers.get("content-security-policy"), body: await response.text() };
+    };
+    const buttons = (body: string) => [...body.matchAll(/<a class="(button[^"]*)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+
+    beforeEach(() => {
+      vi.stubEnv("NUMA_SHARED_APP_STORE_URL", "https://apps.apple.com/app/numa-shared/id6790012321");
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "https://shared.example.com/app");
+    });
+
+    test("an iPhone gets the app first, with the invite kept in the banner and on the clipboard", async () => {
+      const { body, csp } = await landing("iphone", `/join/${token}?code=test42`);
+      const invite = `https://shared.example.com/join/${token}?code=TEST42`;
+      expect(buttons(body)).toEqual([["button", "Get the app"], ["button secondary", "Open in your browser"]]);
+      expect(body).toContain(`<meta name="apple-itunes-app" content="app-id=6790012321, app-argument=${invite}">`);
+      expect(body).toContain(`data-copy="${invite}"`);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("Already installed? Tap the link again.");
+      expect(body).toContain("After installing, open the link again or type this code in Join.");
+
+      const script = body.split("<script>")[1].split("</script>")[0];
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script)));
+      expect(csp).toContain(`script-src 'sha256-${btoa(String.fromCharCode(...digest))}'`);
+      expect(csp).not.toContain("script-src 'unsafe-inline'");
+
+      // Run the script as the page would: a tap copies the link, and a missing or refusing clipboard
+      // doesn't get in the way of it.
+      const tap = (navigator: unknown) => {
+        let onClick: (() => void) | undefined;
+        const button = {
+          dataset: { copy: /data-copy="([^"]*)"/.exec(body)![1] },
+          addEventListener: (type: string, listener: () => void) => { if (type === "click") onClick = listener; },
+        };
+        const page = { querySelector: (selector: string) => selector === "[data-copy]" ? button : null };
+        new Function("document", "navigator", script)(page, navigator);
+        onClick!.call(button);
+      };
+      const writeText = vi.fn(async () => {});
+      tap({ clipboard: { writeText } });
+      expect(writeText.mock.calls).toEqual([[invite]]);
+      expect(() => tap({})).not.toThrow();
+      const refused = vi.fn(async () => { throw new Error("NotAllowedError"); });
+      expect(() => tap({ clipboard: { writeText: refused } })).not.toThrow();
+      expect(refused).toHaveBeenCalledOnce();
+    });
+
+    test("Android gets the web app and no store", async () => {
+      const { body, csp } = await landing("android", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([["button", "Open in your browser"]]);
+      expect(body).not.toMatch(/apps\.apple\.com|apple-itunes-app|install/i);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(csp).not.toContain("script-src");
+    });
+
+    test("Android without a web app is not sent to a Join screen it can't reach", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      const { body } = await landing("android", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([]);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("Joining on Android isn’t available right now. Open this link on an iPhone.");
+      expect(body).not.toContain("in Join");
+    });
+
+    test("a desktop gets the web app first and the App Store second", async () => {
+      const { body, csp } = await landing("desktop", `/join/${token}?code=TEST42`);
+      expect(buttons(body)).toEqual([["button", "Open in your browser"], ["button secondary", "Download on the App Store"]]);
+      expect(body).toContain("<strong>TEST42</strong>");
+      expect(body).toContain("After installing, open the link again or type this code in Join.");
+      expect(csp).not.toContain("script-src");
+    });
+
+    test("the invite link names the public address even without a web app, and never an unlisted one", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "https://shared.example.com");
+      const from = async (origin: string) => await (await convexTest(schema, modules).fetch("/join/TEST42", {
+        headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": origin },
+      })).text();
+      const listed = await from("https://shared.example.com");
+      expect(listed).toContain("app-argument=https://shared.example.com/join/TEST42");
+      expect(listed).toContain('data-copy="https://shared.example.com/join/TEST42"');
+      expect(await from("https://evil.example")).not.toContain("evil.example");
+    });
+
+    test("details opened on the backend itself never hand out the backend's address", async () => {
+      vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+      const details = async () => {
+        const t = convexTest(schema, modules);
+        await seedInvite(t, { code: "LINK01", token, potName: "Casa Mar" });
+        const response = await t.fetch(`/join/${token}?code=LINK01`, {
+          method: "POST",
+          headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": "http://127.0.0.1:3211" },
+        });
+        return await response.text();
+      };
+
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "https://shared.example.com");
+      const invite = `https://shared.example.com/join/${token}?code=LINK01`;
+      const branded = await details();
+      expect(branded).toContain(`app-argument=${invite}"`);
+      expect(branded).toContain(`data-copy="${invite}"`);
+
+      vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "");
+      const unbranded = await details();
+      expect(unbranded).toContain('content="app-id=6790012321"');
+      expect(unbranded).toContain("Get the app");
+      expect(unbranded).toContain("<strong>LINK01</strong>");
+      expect(unbranded).not.toMatch(/app-argument|data-copy|127\.0\.0\.1/);
+    });
+
+    test("the backend's address is recognised however it is spelled in the settings", async () => {
+      vi.stubEnv("CONVEX_SITE_URL", "https://steady-otter-123.convex.site");
+      for (const spelling of [
+        "https://steady-otter-123.convex.site:443",
+        "https://steady-otter-123.convex.site:0443",
+        "https://steady-otter-123.convex.site.",
+        "https://steady-otter-123.convex.site..",
+        "https://steady-otter-123.convex.site:8443",
+        // Not the backend, but no address at all.
+        "https://.",
+      ]) {
+        vi.stubEnv("NUMA_SHARED_WEB_APP_URL", "");
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", spelling);
+        const page = async () => await (await convexTest(schema, modules).fetch("/join/TEST42", {
+          headers: { "User-Agent": userAgents.iphone, "x-numa-public-origin": spelling },
+        })).text();
+        const alone = await page();
+        expect(alone, spelling).toContain('content="app-id=6790012321"');
+        expect(alone, spelling).not.toMatch(/app-argument|data-copy|steady-otter/);
+
+        // A public address listed after it is still the one handed out.
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", `${spelling},https://shared.example.com:443`);
+        const listed = await page();
+        expect(listed, spelling).toContain('data-copy="https://shared.example.com/join/TEST42"');
+        expect(listed, spelling).not.toContain("steady-otter");
+
+        // Nor does the web app's setting let it through.
+        vi.stubEnv("NUMA_SHARED_WEB_ORIGINS", "");
+        vi.stubEnv("NUMA_SHARED_WEB_APP_URL", `${spelling}/app`);
+        expect(await page(), spelling).not.toMatch(/app-argument|data-copy/);
+      }
+    });
+
+    test("a code-only link keeps its code all the way into the web app", async () => {
+      const { body } = await landing("iphone", "/join/test-42");
+      expect(body).toContain('href="https://shared.example.com/app/join?code=TEST42"');
+      expect(body).toContain('data-copy="https://shared.example.com/join/TEST42"');
+    });
+  });
+
+  test("the web host's invite lookups are limited by the visitor's IP, and only with its secret", async () => {
+    const secret = "made-up-proxy-secret-0123456789abcdef";
+    const t = convexTest(schema, modules);
+    await seedInvite(t, { code: "PROXY1", potName: "Casa Mar" });
+    let n = 0;
+    const lookUp = async (ip: string, presented: string | null = secret, prefix = "/proxied-join/") => {
+      n += 1;
+      return (await t.fetch(`${prefix}P${String(n).padStart(5, "0")}`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "x-numa-client-ip": ip,
+          ...(presented === null ? {} : { "x-numa-invite-proxy-secret": presented }),
+        },
+      })).status;
+    };
+
+    // No secret on this deployment: nobody can speak for a visitor.
+    expect(await lookUp("203.0.113.1")).toBe(403);
+    expect(await lookUp("203.0.113.1", "")).toBe(403);
+
+    vi.stubEnv("NUMA_SHARED_INVITE_PROXY_SECRET", secret);
+    expect(await lookUp("203.0.113.1", `${secret}x`)).toBe(403);
+    expect(await lookUp("203.0.113.1", null)).toBe(403);
+    expect(await lookUp("not an ip")).toBe(403);
+
+    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp("203.0.113.1")).toBe(200);
+    expect(await lookUp("203.0.113.1")).toBe(429);
+    expect(await lookUp("2001:db8::1")).toBe(200);
+
+    const details = await t.fetch("/proxied-join/PROXY1", {
+      method: "POST",
+      headers: { "x-numa-client-ip": "203.0.113.2", "x-numa-invite-proxy-secret": secret },
+    });
+    expect(await details.text()).toContain("Join Casa Mar");
+
+    // The public route ignores a forwarded IP, even with the secret: changing it buys no more tries.
+    for (let attempt = 0; attempt < 20; attempt += 1) expect(await lookUp(`198.51.100.${attempt}`, secret, "/join/")).toBe(200);
+    expect(await lookUp("198.51.100.99", secret, "/join/")).toBe(429);
+  });
+
+  test("the web host's lookups of one code are limited across visitors, and a refused proof uses none", async () => {
+    const secret = "made-up-proxy-secret-0123456789abcdef";
+    vi.stubEnv("NUMA_SHARED_INVITE_PROXY_SECRET", secret);
+    const t = convexTest(schema, modules);
+    await seedInvite(t, { code: "HOT123", kind: "potLink" });
+    const lookUp = async (visitor: number, presented = secret) => (await t.fetch("/proxied-join/HOT123", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "x-numa-client-ip": `203.0.113.${visitor}`,
+        "x-numa-invite-proxy-secret": presented,
+      },
+    })).status;
+
+    for (let attempt = 0; attempt < 25; attempt += 1) expect(await lookUp(1, "wrong")).toBe(403);
+    for (let visitor = 1; visitor <= 10; visitor += 1) expect(await lookUp(visitor)).toBe(200);
+    expect(await lookUp(11)).toBe(429);
   });
 
   test("the web app's origin, and only it, may call the endpoints it uses", async () => {
@@ -529,7 +746,8 @@ describe("free-host web entry", () => {
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(body).toContain("Casa Mar");
     expect(body).toContain("This link needs the household owner’s approval");
-    expect(body).toContain("Enter <strong>HTML12</strong> in Join after installing");
+    expect(body).toContain("<strong>HTML12</strong>");
+    expect(body).toContain("type this code in Join");
     expect(body).not.toContain("claimTicket");
     expect(body).not.toMatch(/[a-f0-9]{64}/);
   });
