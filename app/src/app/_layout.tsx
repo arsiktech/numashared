@@ -8,7 +8,7 @@ import { setStatusBarStyle, StatusBar } from 'expo-status-bar';
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useUI } from '@/store/ui';
+import { isScreenCovered, useUI } from '@/store/ui';
 import { hydrate } from '@/store/store';
 import { startSyncRuntime } from '@/sync/runtime';
 import { ThemeProvider, useTheme } from '@/ui/theme';
@@ -50,7 +50,7 @@ export default function RootLayout() {
 function Shell() {
   const { c, isDark } = useTheme();
   const celebrating = useUI((u) => !!u.celebrate && !u.sheets.length);
-  const covered = useUI((u) => !!u.sheets.length || !!u.celebrate);
+  const covered = useUI(isScreenCovered);
   // While a sheet is up the screen behind shrinks onto black, so the status bar turns light.
   const statusFor = (up: boolean) => setStatusBarStyle(up || isDark ? 'light' : 'dark', true);
   useAnimatedReaction(() => sheetBackdrop.value > 0.5, (up, was) => { if (up !== was) runOnJS(statusFor)(up); }, [isDark]);

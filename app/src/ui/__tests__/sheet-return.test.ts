@@ -1,8 +1,9 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { createElement, Fragment, useState, type ReactNode } from 'react';
+import { createElement, Fragment, useEffect, useState, type ReactNode } from 'react';
 import { reduce, type Household } from '@/core';
 import { add, expense, household, opening, revise, settle, voidIt } from '@/core/__tests__/helpers';
 import { keepVersion, putHousehold, restoreRecord, setOpeningBalance, undo } from '@/store/store';
+import { closeSheet, openSheet } from '@/store/ui';
 import ImportSheet from '@/app/import';
 import Settings from '@/app/settings';
 import DeleteAccount from '@/app/settings/delete-account';
@@ -28,7 +29,7 @@ const children = ({ children }: { children: ReactNode }) => children;
 let h: Household;
 vi.mock('react', async (load) => {
   const react = await load<typeof import('react')>();
-  return { ...react, useState: vi.fn(react.useState) };
+  return { ...react, useState: vi.fn(react.useState), useEffect: vi.fn(react.useEffect) };
 });
 vi.mock('react-native', () => ({
   View: (props: { children: ReactNode }) => children(props), ScrollView: (props: { children: ReactNode }) => children(props),
@@ -47,7 +48,7 @@ vi.mock('@/store/store', () => ({
   useStore: (select: (state: unknown) => unknown) => select({ prefs: {}, recent: [{ at: Date.now(), eventId: 'new', label: 'Expense' }] }),
   undo: vi.fn(() => true), restoreRecord: vi.fn(), keepVersion: vi.fn(), putHousehold: vi.fn(), setOpeningBalance: vi.fn(),
 }));
-vi.mock('@/store/ui', () => ({ useUI: () => 0, quietOpens: vi.fn(), showToast: vi.fn() }));
+vi.mock('@/store/ui', async (load) => ({ ...await load<typeof import('@/store/ui')>(), quietOpens: vi.fn(), showToast: vi.fn() }));
 vi.mock('@/sync/runtime', () => ({ unsentCount: () => 0, useSyncStatus: () => ({}) }));
 vi.mock('@/features/account/session', () => ({ useSession: () => ({}), useSignInOptions: () => ({}) }));
 vi.mock('@/features/onboarding/chrome', () => ({
@@ -137,6 +138,30 @@ test('saving an opening balance skips focus return and still records the selecte
   renderToStaticMarkup(createElement(Opening));
   activate('Start at €24.00');
   expect(setOpeningBalance).toHaveBeenCalledWith(h, [{ fromGroupId: 'ys', toGroupId: 'aj', amount: 2400 }]);
+});
+
+test('opening balance leaves digits to Repay and resumes typing after dismissal', ({ onTestFinished }) => {
+  h = household();
+  vi.stubGlobal('window', new EventTarget());
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  let input = '24';
+  const setInput = (update: unknown) => { input = typeof update === 'function' ? update(input) : String(update); };
+  for (const value of [true, null, null, null]) vi.mocked(useState).mockReturnValueOnce([value, vi.fn()]);
+  vi.mocked(useState).mockReturnValueOnce([input, setInput]);
+  vi.mocked(useEffect).mockImplementationOnce((run) => { run(); });
+  const digit = (key: string) => Object.assign(new Event('keydown', { cancelable: true }), { key });
+  try {
+    renderToStaticMarkup(createElement(Opening));
+    openSheet({ type: 'repay' });
+    const seven = digit('7');
+    window.dispatchEvent(seven);
+    expect(input).toBe('24');
+    expect(seven.defaultPrevented).toBe(false);
+  } finally {
+    closeSheet();
+  }
+  window.dispatchEvent(digit('5'));
+  expect(input).toBe('245');
 });
 
 test('dismissing Repay above Import Create returns to the page', () => {

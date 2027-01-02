@@ -30,6 +30,8 @@ export function useUI<T>(sel: (u: UI) => T): T {
 
 // Back and replacement can remove a sheet before React detaches its handlers.
 export const isTopSheet = (key: number) => ui.sheets.at(-1)?.key === key;
+// Window listeners need the current state even before the screen re-renders.
+export const isScreenCovered = (state: UI = ui) => state.sheets.length > 0 || state.celebrate !== null;
 
 // On the web, the browser's Back button closes an Add or Repay sheet instead of leaving the screen
 // and the draft behind. Opening one adds a history entry for the same address; Back takes it off.
