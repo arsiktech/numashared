@@ -56,7 +56,7 @@ How it behaves:
 - Everything works offline. Changes wait on the phone and go out in order when there is a connection.
 - If the server refuses a change because someone changed the same thing at the same time, the app says so on Home and keeps the history as the server has it.
 
-Invites across an App Store install (iPhone and iPad): on first launch Welcome offers once to paste the invite link the web page copied. The clipboard is read only on that tap. The offer needs the `expo-clipboard` native module, so builds made without it never show it, even after a JavaScript update.
+Invites across an App Store install (iPhone and iPad): on first launch Welcome offers once to paste the invite link. The web invite page copies it when someone taps through to the App Store, so the offer depends on that version of the page being live. The clipboard is read only on that tap. The offer needs the `expo-clipboard` native module, so builds made without it never show it, even after a JavaScript update.
 
 Signing in:
 - Apple works in an iPhone build with the bundle id `tech.arsik.numashared` (the backend accepts that one Apple audience), not inside Expo Go.
